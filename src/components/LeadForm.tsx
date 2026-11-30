@@ -14,6 +14,7 @@ type Draft = Omit<Lead, 'id'>;
 const EMPTY: Draft = { title: '', contactId: '', contactName: '', stage: 'new', destination: '', travelDate: '', pax: 1, budget: 0, notes: '' };
 
 export function LeadForm({ initial }: { initial?: Lead }) {
+  const [fuUndo, setFuUndo] = useState(false);
   const router = useRouter();
   const toast = useToast();
   const [saved, setSaved] = useState<Draft>(initial ?? EMPTY);
@@ -96,6 +97,16 @@ export function LeadForm({ initial }: { initial?: Lead }) {
               <NumberField id="f-budget" label="Budget (USD)" step="0.01" value={l.budget} onChange={(v) => set('budget', v)} />
               <TextField id="f-fu" label="Follow up on" type="date" value={l.followUpDate ?? ''} onChange={(v) => setL({ ...l, followUpDate: v })} />
               <TextField id="f-fun" label="About (for example: call back about hotel options)" value={l.followUpNote ?? ''} onChange={(v) => setL({ ...l, followUpNote: v })} />
+              {initial && (initial.followUpDate || fuUndo) && <div className="wide addrow" style={{ marginTop: -4 }}>
+                {initial.followUpDate && l.followUpDate === initial.followUpDate && <button className="btn" type="button" onClick={async () => {
+                  try { const r = await api<{ followUpDate: string; followUpNote: string }>(`/api/leads/${initial.id}/followup`, 'POST', { action: 'done' }); setL({ ...l, followUpDate: r.followUpDate, followUpNote: r.followUpNote }); initial.followUpDate = r.followUpDate; initial.followUpNote = r.followUpNote; setFuUndo(true); toast('Follow-up marked done and noted in the activity.'); router.refresh(); }
+                  catch (e) { toast((e as Error).message, 'err'); }
+                }}>Mark follow-up done</button>}
+                {fuUndo && <button className="linkbtn" type="button" onClick={async () => {
+                  try { const r = await api<{ followUpDate: string; followUpNote: string }>(`/api/leads/${initial.id}/followup`, 'POST', { action: 'undo' }); setL({ ...l, followUpDate: r.followUpDate, followUpNote: r.followUpNote }); initial.followUpDate = r.followUpDate; initial.followUpNote = r.followUpNote; setFuUndo(false); router.refresh(); }
+                  catch (e) { toast((e as Error).message, 'err'); }
+                }}>Undo</button>}
+              </div>}
               <TextArea id="f-notes" label="Notes" rows={4} value={l.notes} onChange={(v) => set('notes', v)} />
             </div>
           </section>

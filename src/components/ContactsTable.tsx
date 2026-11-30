@@ -33,6 +33,7 @@ export function ContactsTable({ rows, audiences, tags }: { rows: Contact[]; audi
         <div className="tray" style={{ position: 'sticky', top: 64, marginTop: 0, marginBottom: 10 }}>
           <span><b>{sel.size}</b> selected</span><span style={{ flex: 1 }} />
           <button className="btn" onClick={() => setSel(new Set())}>Clear</button>
+          <a className="btn" href={`/api/contacts/export?ids=${[...sel].slice(0, 1000).join(',')}`}>Export selected</a>
           <button className="btn" onClick={() => { setDlg('removeTag'); setVal(''); }}>Remove tag…</button>
           <button className="btn" onClick={() => { setDlg('addTag'); setVal(''); }}>Add tag…</button>
           <button className="btn primary" onClick={() => { setDlg('addToAudience'); setVal(audiences[0]?.id ?? ''); }}>Add to audience…</button>
