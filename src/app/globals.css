@@ -569,3 +569,22 @@ table.kv{border-collapse:collapse;width:100%}table.kv th{text-align:left;font-we
 .homelists{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px;margin-top:18px}
 .homelists h2{margin-top:0;font-size:16px}.hl{list-style:none;margin:0 0 8px;padding:0}.hl li{display:flex;flex-wrap:wrap;gap:4px 10px;padding:7px 0;border-top:1px solid var(--line)}
 .hl li span{color:var(--muted);font-size:13.5px}.hl li span.late{color:var(--red);font-weight:600}.hl li small{flex-basis:100%;color:var(--muted)}
+/* Settings: section list on the left */
+.setlayout{display:grid;grid-template-columns:220px minmax(0,1fr);gap:20px;align-items:start}
+.setnav{position:sticky;top:76px;max-height:calc(100vh - 96px);overflow:auto}
+.setnav ul{list-style:none;margin:0;padding:6px;background:var(--surface);border:1px solid var(--line);border-radius:12px}
+.setnav a{display:block;padding:7px 10px;border-radius:8px;color:var(--ink);text-decoration:none;font-size:14px}
+.setnav a:hover{background:var(--sunk)}.setnav a.on{background:var(--accent-soft);color:var(--accent);font-weight:600}
+.setanchor{scroll-margin-top:80px}.setmain > .setanchor + .setanchor{margin-top:0}
+@media (max-width:900px){.setlayout{grid-template-columns:1fr}.setnav{position:static;max-height:none}.setnav ul{display:flex;flex-wrap:wrap;gap:4px}}
+/* Dashboard with the follow-ups pane */
+.homegrid{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:18px;align-items:start}
+.homegrid .apps{margin:0}
+.fupane{position:sticky;top:76px;max-height:calc(100vh - 96px);overflow:auto;background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:14px 16px}
+.fupane h2{font-size:16px;margin:0 0 8px}.fupane h3{font-size:13px;text-transform:uppercase;letter-spacing:.04em;margin:12px 0 4px;color:var(--muted)}.fupane h3.late{color:var(--red)}
+.fupane ul{list-style:none;margin:0;padding:0}.fupane li{display:flex;flex-direction:column;gap:2px;padding:8px 0;border-top:1px solid var(--line)}
+.fupane li small{color:var(--muted);font-size:12.5px}.fupane li small.note{color:var(--ink)}.fupane li small.late{color:var(--red);font-weight:600}
+.fu-act{display:flex;gap:10px;align-items:center;margin-top:4px}.fu-act .btn{padding:3px 10px;font-size:13px}
+.fu-next{display:flex;flex-direction:column;gap:6px;margin-top:6px}.fu-next input{width:100%}
+.fu-undo{background:var(--accent-soft);border-radius:8px;padding:6px 10px;font-size:13px;margin-bottom:6px}
+@media (max-width:1000px){.homegrid{grid-template-columns:1fr}.fupane{position:static;max-height:none}}
