@@ -16,6 +16,7 @@ import { EnquirySources } from '@/components/EnquirySources';
 import { BackupPanel } from '@/components/BackupPanel';
 import { RolesPanel } from '@/components/RolesPanel';
 import { AuditPanel } from '@/components/AuditPanel';
+import { SettingsNav } from '@/components/SettingsNav';
 import { listRoles } from '@/lib/roles';
 import { SECTIONS } from '@/lib/settingsio';
 import { listBackups } from '@/lib/backup';
@@ -37,27 +38,34 @@ export default async function SettingsPage() {
   return (
     <>
       <div className="cp"><div className="crumbs"><h1 style={{ fontSize: 'inherit' }}>Settings</h1></div></div>
-      <TwoStepPanel initial={twoStep} />
-      <CompanyForm initial={company} canEdit={isAdmin} />
-      <PricingForm initial={pricing} canEdit={isAdmin} />
-      <FinanceSettings initial={finance} canEdit={isAdmin} />
-      {isAdmin && <DocumentLayouts initial={await getBranding()} company={company} />}
-      {isAdmin && <AppearanceSettings initial={await getAppearance()} />}
-      {isAdmin && mail && <MailSettings initial={mail} log={log} meEmail={user.email} />}
-      {isAdmin && <EnquirySources initial={await listSources()} endpoint={`${await appUrl(`https://${(await headers()).get('host')}`)}/api/public/enquiries`} />}
-      {isAdmin && <EnquirySettings initial={await getEnquirySettings()} base={await appUrl(`https://${(await headers()).get('host')}`)} />}
-      {isAdmin && <WhatsAppSettings initial={await getWaSettings()} webhookUrl={`${await appUrl(`https://${(await headers()).get('host')}`)}/api/whatsapp/webhook`} />}
-      {isAdmin && await (async () => { const b = await listBackups(); return <BackupPanel sections={SECTIONS.map(({ key, label, note }) => ({ key, label, note }))} initial={{ backups: b, scheduled: !!process.env.CRON_SECRET, lastDaily: b.find((x) => x.kind === 'daily')?.at ?? '' }} />; })()}
+      <div className="setlayout">
+      <SettingsNav items={[['signin', 'My two-step sign-in'], ['company', 'Company'], ['pricing', 'Markups and pricing'], ['payments', 'Payments and VAT'],
+        ...(isAdmin ? [['documents', 'Document layouts'], ['appearance', 'Appearance'], ...(mail ? [['email', 'Email sending'] as [string, string]] : []), ['enquiries', 'Enquiry sources'], ['form', 'Hosted enquiry form'],
+          ['whatsapp', 'WhatsApp Business'], ['backups', 'Backups and transfer'], ['users', 'Users'], ['roles', 'Roles'], ['audit', 'Security audit log']] as [string, string][] : [])]} />
+      <div className="setmain">
+      <div id="s-signin" className="setanchor"><TwoStepPanel initial={twoStep} /></div>
+      <div id="s-company" className="setanchor"><CompanyForm initial={company} canEdit={isAdmin} /></div>
+      <div id="s-pricing" className="setanchor"><PricingForm initial={pricing} canEdit={isAdmin} /></div>
+      <div id="s-payments" className="setanchor"><FinanceSettings initial={finance} canEdit={isAdmin} /></div>
+      {isAdmin && <div id="s-documents" className="setanchor"><DocumentLayouts initial={await getBranding()} company={company} /></div>}
+      {isAdmin && <div id="s-appearance" className="setanchor"><AppearanceSettings initial={await getAppearance()} /></div>}
+      {isAdmin && mail && <div id="s-email" className="setanchor"><MailSettings initial={mail} log={log} meEmail={user.email} /></div>}
+      {isAdmin && <div id="s-enquiries" className="setanchor"><EnquirySources initial={await listSources()} endpoint={`${await appUrl(`https://${(await headers()).get('host')}`)}/api/public/enquiries`} /></div>}
+      {isAdmin && <div id="s-form" className="setanchor"><EnquirySettings initial={await getEnquirySettings()} base={await appUrl(`https://${(await headers()).get('host')}`)} /></div>}
+      {isAdmin && <div id="s-whatsapp" className="setanchor"><WhatsAppSettings initial={await getWaSettings()} webhookUrl={`${await appUrl(`https://${(await headers()).get('host')}`)}/api/whatsapp/webhook`} /></div>}
+      {isAdmin && await (async () => { const b = await listBackups(); return <div id="s-backups" className="setanchor"><BackupPanel sections={SECTIONS.map(({ key, label, note }) => ({ key, label, note }))} initial={{ backups: b, scheduled: !!process.env.CRON_SECRET, lastDaily: b.find((x) => x.kind === 'daily')?.at ?? '' }} /></div>; })()}
       {isAdmin && await (async () => {
         const roles = await listRoles();
         const counts: Record<string, number> = {};
         for (const u of users) if (u.role !== 'admin') counts[u.roleId || 'staff-full'] = (counts[u.roleId || 'staff-full'] ?? 0) + 1;
         return <>
-          <UsersPanel initial={users} meId={user.sub} roles={roles.map((r) => ({ id: r.id, name: r.name }))} />
-          <RolesPanel initial={roles} counts={counts} />
-          <AuditPanel />
+          <div id="s-users" className="setanchor"><UsersPanel initial={users} meId={user.sub} roles={roles.map((r) => ({ id: r.id, name: r.name }))} /></div>
+          <div id="s-roles" className="setanchor"><RolesPanel initial={roles} counts={counts} /></div>
+          <div id="s-audit" className="setanchor"><AuditPanel /></div>
         </>;
       })()}
+      </div>
+      </div>
     </>
   );
 }

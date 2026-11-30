@@ -1,3 +1,5 @@
+import { FollowUpPane } from '@/components/FollowUpPane';
+import { ObjectId } from 'mongodb';
 import { fmtDate } from '@/lib/constants';
 import { passportIssues } from '@/lib/passports';
 import { accessFor, areaFor, can } from '@/lib/roles';
@@ -24,8 +26,11 @@ export default async function Home() {
   const access = user ? await accessFor(user.sub, user.role) : null;
   const show = (href: string) => { const a = areaFor(href); return !a || !access || can(access, a, 'view'); };
   const today = new Date().toISOString().slice(0, 10);
-  // Follow-ups due today or overdue, and passport problems on departures in the next 90 days.
-  const followUps = show('/crm') ? await d.collection('leads').find({ stage: { $nin: ['won', 'lost'] }, followUpDate: { $gt: '', $lte: today } }).sort({ followUpDate: 1 }).limit(8).toArray() : [];
+  // Follow-ups overdue, today and in the coming week, for the side pane.
+  const weekEnd = new Date(Date.now() + 7 * 864e5).toISOString().slice(0, 10);
+  const fuDocs = show('/crm') ? await d.collection('leads').find({ stage: { $nin: ['won', 'lost'] }, followUpDate: { $gt: '', $lte: weekEnd } }).sort({ followUpDate: 1 }).limit(40).toArray() : [];
+  const fuNames = new Map((await d.collection('contacts').find({ _id: { $in: fuDocs.map((l) => l.contactId).filter((x) => ObjectId.isValid(String(x))).map((x) => new ObjectId(String(x))) } }, { projection: { name: 1 } }).toArray()).map((c) => [String(c._id), String(c.name)]));
+  const followUps = fuDocs.map((l) => ({ id: String(l._id), title: String(l.title), customer: fuNames.get(String(l.contactId)) ?? '', date: String(l.followUpDate), note: String(l.followUpNote ?? '') }));
   const in90 = new Date(Date.now() + 90 * 864e5).toISOString().slice(0, 10);
   const passports = show('/bookings') ? (await d.collection('bookings').find({ status: { $ne: 'cancelled' }, departDate: { $gte: today, $lte: in90 } }).sort({ departDate: 1 }).limit(200).toArray())
     .flatMap((b) => passportIssues(b).map((i) => ({ id: String(b._id), ref: String(b.ref), depart: String(b.departDate), level: i.level, text: i.text })))
@@ -46,6 +51,7 @@ export default async function Home() {
     <section className="home">
       <h1>{company.name || 'Travel ERP'}</h1>
       <p>Welcome, {user?.name.split(' ')[0]}. Everything here is saved to the database.</p>
+      <div className={followUps.length || passports.length || show('/crm') ? 'homegrid' : ''}>
       <div className="apps">
         {show('/crm') && <Link className="app" href="/crm"><span className="ico"><Icon name="crm" /></span><b>CRM</b><span>{open} open opportunities</span></Link>}
         {show('/bookings') && <Link className="app" href="/bookings"><span className="ico"><Icon name="plane" /></span><b>Bookings</b><span>{active} active trip file{active === 1 ? '' : 's'}</span></Link>}
@@ -63,13 +69,8 @@ export default async function Home() {
         {show('/contacts') && <Link className="app" href="/contacts"><span className="ico"><Icon name="person" /></span><b>Contacts</b><span>{contacts} customers, agencies and suppliers</span></Link>}
         {show('/settings') && <Link className="app" href="/settings"><span className="ico"><Icon name="gear" /></span><b>Settings</b><span>Company, markups, payments and staff users</span></Link>}
       </div>
-      {(followUps.length > 0 || passports.length > 0) && <div className="homelists">
-        {followUps.length > 0 && <div className="sheet"><h2>Follow-ups due</h2><ul className="hl">{followUps.map((l) => (
-          <li key={String(l._id)}><Link href={`/crm/${l._id}`}><b>{String(l.title)}</b></Link><span className={String(l.followUpDate) < today ? 'late' : ''}>{String(l.followUpDate) < today ? 'Overdue since ' : 'Today, '}{fmtDate(String(l.followUpDate))}</span>{l.followUpNote ? <small>{String(l.followUpNote)}</small> : null}</li>))}</ul>
-          <Link className="linkbtn" href="/crm?followup=due">All follow-ups due</Link></div>}
-        {passports.length > 0 && <div className="sheet"><h2>Passports to check</h2><ul className="hl">{passports.map((x) => (
-          <li key={x.id + x.text}><Link href={`/bookings/${x.id}`}><b>{x.ref}</b></Link><span className={x.level === 'expired' ? 'late' : ''}>departs {fmtDate(x.depart)}</span><small>{x.text}</small></li>))}</ul></div>}
-      </div>}
+      {(show('/crm') || passports.length > 0) && <FollowUpPane initial={followUps} passports={passports} />}
+      </div>
       <div className="homefoot"><span>The clickable prototype stays available at <a href="/prototype.html">/prototype.html</a> as a reference.</span></div>
     </section>
   );
