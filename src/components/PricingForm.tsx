@@ -35,6 +35,10 @@ export function PricingForm({ initial, canEdit }: { initial: Pricing; canEdit: b
           </div>
         ))}
       </div>
+      <h3 className="sub3">Active bookings</h3>
+      <label className="fld" htmlFor="pr-ad" style={{ maxWidth: 520 }}><span>A booking counts as active until this many days after its departure date (dashboard count)</span>
+        <input id="pr-ad" type="number" min={0} max={365} step={1} value={p.activeDays} disabled={!canEdit} onChange={(e) => setP({ ...p, activeDays: Math.max(0, Math.round(Number(e.target.value) || 0)) })} style={{ maxWidth: 120 }} /></label>
+      <p className="hint">Cancelled bookings never count, and bookings without a departure date always count. Past bookings stay in the Bookings list.</p>
       {canEdit && <div className="addrow"><button className="btn primary" onClick={save} disabled={busy || !dirty}>{busy ? 'Saving…' : 'Save'}</button>{dirty && <button className="btn" onClick={() => setP(saved)}>Discard</button>}</div>}
       <p className="hint">New services on a booking get the default of the customer’s channel: a percentage of the cost, or a fixed amount in USD added to each service. On each service you can still switch between % and USD and change the figure.</p>
     </section>
