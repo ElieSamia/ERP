@@ -37,7 +37,7 @@ const API: [string, Area][] = [
   ['/api/leads', 'crm'], ['/api/bookings', 'bookings'], ['/api/rates', 'rates'], ['/api/reminders', 'calendar'], ['/api/calendar', 'calendar'],
   ['/api/products', 'products'], ['/api/contacts', 'contacts'], ['/api/invoices', 'invoicing'], ['/api/credits', 'invoicing'], ['/api/purchases', 'purchasing'],
   ['/api/expenses', 'expenses'], ['/api/accounting', 'accounting'], ['/api/moves', 'accounting'], ['/api/reports', 'reports'], ['/api/marketing', 'marketing'],
-  ['/api/whatsapp', 'whatsapp'], ['/api/b2b', 'portal'],
+  ['/api/whatsapp', 'whatsapp'], ['/api/b2b', 'portal'], ['/api/social', 'marketing'],
 ];
 const under = (p: string, x: string) => p === x || p.startsWith(`${x}/`);
 // Lookups that other screens need (choosing a customer on a booking, a product from the catalogue): readable by all staff.

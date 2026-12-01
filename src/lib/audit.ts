@@ -22,7 +22,7 @@ const RULES: [RegExp, AuditKind, string][] = [
   [/^\/api\/backup\/settings\/import/, 'settings', 'Settings imported'],
   [/^\/api\/backup\/settings\/export/, 'settings', 'Settings exported'],
   [/^\/api\/backup/, 'backup', 'Backup made or uploaded'],
-  [/^\/api\/(settings|enquiry|marketing\/settings|whatsapp\/settings|rates\/connections)/, 'settings', 'Settings changed'],
+  [/^\/api\/(settings|enquiry|marketing\/settings|whatsapp\/settings|rates\/connections|social\/settings)/, 'settings', 'Settings changed'],
   [/^\/api\/bookings\/[^/]+\/provider/, 'reservation', 'Provider reservation action'],
   [/^\/api\/(invoices|purchases)\/[^/]+\/payments\/[^/]+\/cancel/, 'finance', 'Payment cancelled'],
   [/^\/api\/(invoices|purchases)\/[^/]+\/credit/, 'finance', 'Credit note created'],
