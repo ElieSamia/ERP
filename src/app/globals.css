@@ -588,3 +588,10 @@ table.kv{border-collapse:collapse;width:100%}table.kv th{text-align:left;font-we
 .fu-next{display:flex;flex-direction:column;gap:6px;margin-top:6px}.fu-next input{width:100%}
 .fu-undo{background:var(--accent-soft);border-radius:8px;padding:6px 10px;font-size:13px;margin-bottom:6px}
 @media (max-width:1000px){.homegrid{grid-template-columns:1fr}.fupane{position:static;max-height:none}}
+/* Social posts */
+.socgrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(280px,380px);gap:16px;align-items:start}
+.socprev{border:1px solid var(--line);border-radius:12px;overflow:hidden;margin-bottom:14px;background:var(--surface)}
+.socprev .sp-h{display:flex;flex-direction:column;padding:10px 12px}.socprev .sp-h small{color:var(--muted)}
+.socprev p{margin:0;padding:8px 12px;white-space:pre-wrap;font-size:14px}.socprev img{display:block;width:100%;max-height:420px;object-fit:cover}
+.socprev.ig img{aspect-ratio:1/1}.socprev .sp-need{aspect-ratio:1/1;display:grid;place-items:center;background:var(--sunk);color:var(--muted)}
+@media (max-width:900px){.socgrid{grid-template-columns:1fr}}
