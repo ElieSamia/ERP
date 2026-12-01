@@ -38,7 +38,7 @@ export default async function MarketingPage({ searchParams }: { searchParams: Pr
           <tbody>{posts.map((p) => (
             <tr key={p.id}><td style={{ whiteSpace: 'nowrap' }}>{p.publishedAt ? fmtDateTime(p.publishedAt) : p.scheduledAt ? fmtDateTime(p.scheduledAt) : <span className="muted">Draft</span>}</td>
               <td><Link href={`/marketing/social/${p.id}`}><strong>{(p.text || '(picture only)').slice(0, 90)}{p.text.length > 90 ? '…' : ''}</strong></Link>{p.media && <span className="muted" style={{ display: 'block', fontSize: 12.5 }}>With a picture</span>}</td>
-              <td>{p.channels.map((c) => { const r = p.results[c]; return <span key={c} className={`badge ${r ? (r.ok ? 'b-green' : 'b-red') : ''}`} style={{ marginRight: 4 }}>{c === 'facebook' ? 'Facebook' : 'Instagram'}{r ? (r.ok ? ' ✓' : ' ✗') : ''}</span>; })}</td>
+              <td>{p.channels.map((c) => { const r = p.results[c]; return <span key={c} className={`badge ${r ? (r.ok ? 'b-green' : 'b-red') : ''}`} style={{ marginRight: 4 }}>{({ facebook: 'Facebook', instagram: 'Instagram', threads: 'Threads', x: 'X' } as Record<string, string>)[c]}{r ? (r.ok ? ' ✓' : ' ✗') : ''}</span>; })}</td>
               <td><span className={`badge ${{ published: 'b-green', partial: 'b-amber', failed: 'b-red', scheduled: 'b-blue', publishing: 'b-amber', draft: '' }[p.status]}`}>{{ published: 'Published', partial: 'Partly published', failed: 'Failed', scheduled: 'Scheduled', publishing: 'Publishing', draft: 'Draft' }[p.status]}</span></td></tr>))}
           </tbody></table></div>
       ))}

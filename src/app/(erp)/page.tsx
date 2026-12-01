@@ -1,3 +1,4 @@
+import { getPricing } from '@/lib/bookings';
 import { FollowUpPane } from '@/components/FollowUpPane';
 import { ObjectId } from 'mongodb';
 import { fmtDate } from '@/lib/constants';
@@ -11,13 +12,18 @@ import { Icon } from '@/components/Icon';
 import { weekCount } from '@/lib/calendar';
 import type { Db } from 'mongodb';
 
-/** A trip file is active until its travel is over, whatever its invoicing status. Cancelled files never count. */
+/**
+ * A trip file is active until a set number of days after its departure (Settings → Markups and pricing), whatever
+ * its invoicing status. Cancelled files never count; files without any date always count.
+ */
 async function activeTrips(d: Db) {
-  const today = new Date().toISOString().slice(0, 10);
+  const days = (await getPricing()).activeDays;
+  const cutoff = new Date(Date.now() - days * 864e5).toISOString().slice(0, 10);
   const list = await d.collection('bookings').find({ status: { $ne: 'cancelled' } }, { projection: { departDate: 1, returnDate: 1, lines: 1 } }).toArray();
   return list.filter((b) => {
-    const dates = [b.departDate, b.returnDate, ...((b.lines as { date?: string; dateTo?: string }[]) || []).flatMap((l) => [l.date, l.dateTo])].filter(Boolean) as string[];
-    return dates.length === 0 || dates.some((x) => x >= today);
+    // The departure date, or the first service date when the booking has none.
+    const start = (b.departDate as string) || ([b.returnDate, ...((b.lines as { date?: string; dateTo?: string }[]) || []).flatMap((l) => [l.date, l.dateTo])].filter(Boolean) as string[]).sort()[0];
+    return !start || start >= cutoff;
   }).length;
 }
 
