@@ -17,6 +17,8 @@ import { BackupPanel } from '@/components/BackupPanel';
 import { RolesPanel } from '@/components/RolesPanel';
 import { AuditPanel } from '@/components/AuditPanel';
 import { SettingsNav } from '@/components/SettingsNav';
+import { SocialSettings } from '@/components/SocialSettings';
+import { getSocialSettings } from '@/lib/social';
 import { listRoles } from '@/lib/roles';
 import { SECTIONS } from '@/lib/settingsio';
 import { listBackups } from '@/lib/backup';
@@ -41,7 +43,7 @@ export default async function SettingsPage() {
       <div className="setlayout">
       <SettingsNav items={[['signin', 'My two-step sign-in'], ['company', 'Company'], ['pricing', 'Markups and pricing'], ['payments', 'Payments and VAT'],
         ...(isAdmin ? [['documents', 'Document layouts'], ['appearance', 'Appearance'], ...(mail ? [['email', 'Email sending'] as [string, string]] : []), ['enquiries', 'Enquiry sources'], ['form', 'Hosted enquiry form'],
-          ['whatsapp', 'WhatsApp Business'], ['backups', 'Backups and transfer'], ['users', 'Users'], ['roles', 'Roles'], ['audit', 'Security audit log']] as [string, string][] : [])]} />
+          ['whatsapp', 'WhatsApp Business'], ['social', 'Social media accounts'], ['backups', 'Backups and transfer'], ['users', 'Users'], ['roles', 'Roles'], ['audit', 'Security audit log']] as [string, string][] : [])]} />
       <div className="setmain">
       <div id="s-signin" className="setanchor"><TwoStepPanel initial={twoStep} /></div>
       <div id="s-company" className="setanchor"><CompanyForm initial={company} canEdit={isAdmin} /></div>
@@ -53,6 +55,7 @@ export default async function SettingsPage() {
       {isAdmin && <div id="s-enquiries" className="setanchor"><EnquirySources initial={await listSources()} endpoint={`${await appUrl(`https://${(await headers()).get('host')}`)}/api/public/enquiries`} /></div>}
       {isAdmin && <div id="s-form" className="setanchor"><EnquirySettings initial={await getEnquirySettings()} base={await appUrl(`https://${(await headers()).get('host')}`)} /></div>}
       {isAdmin && <div id="s-whatsapp" className="setanchor"><WhatsAppSettings initial={await getWaSettings()} webhookUrl={`${await appUrl(`https://${(await headers()).get('host')}`)}/api/whatsapp/webhook`} /></div>}
+      {isAdmin && <div id="s-social" className="setanchor"><SocialSettings initial={await getSocialSettings()} cronUrl={`${await appUrl(`https://${(await headers()).get('host')}`)}/api/cron/social`} /></div>}
       {isAdmin && await (async () => { const b = await listBackups(); return <div id="s-backups" className="setanchor"><BackupPanel sections={SECTIONS.map(({ key, label, note }) => ({ key, label, note }))} initial={{ backups: b, scheduled: !!process.env.CRON_SECRET, lastDaily: b.find((x) => x.kind === 'daily')?.at ?? '' }} /></div>; })()}
       {isAdmin && await (async () => {
         const roles = await listRoles();

@@ -1,3 +1,6 @@
+import { headers } from 'next/headers';
+import { appUrl } from '@/lib/mail';
+import { listPosts, publishDue } from '@/lib/social';
 import Link from 'next/link';
 import { db } from '@/lib/db';
 import { getSession } from '@/lib/auth';
@@ -16,16 +19,29 @@ export default async function MarketingPage({ searchParams }: { searchParams: Pr
   const campaigns = camps.map((c) => ({ ...toCampaign(c), audienceName: String(c.audienceName || '') }));
   const audiences = auds.map(toAudience);
   const counts = tab === 'audiences' ? await Promise.all(audiences.map(async (a) => { const m = await resolveAudience({ ...EMPTY_FILTER, ...a.filter }); return { all: m.length, ok: reachable(m).length, wa: reachableWa(m).length }; })) : [];
-  const tabs: [string, string][] = [['campaigns', 'Campaigns'], ['audiences', 'Audiences'], ...(user.role === 'admin' ? [['connection', 'Connection'] as [string, string]] : [])];
+  // Opening Social posts also sends any scheduled post whose time has passed (in case no scheduler is running).
+  if (tab === 'social') await publishDue(await appUrl(`https://${(await headers()).get('host')}`)).catch(() => 0);
+  const posts = tab === 'social' ? await listPosts() : [];
+  const tabs: [string, string][] = [['campaigns', 'Campaigns'], ['audiences', 'Audiences'], ['social', 'Social posts'], ...(user.role === 'admin' ? [['connection', 'Connection'] as [string, string]] : [])];
   return (
     <>
       <div className="cp">
         <div className="crumbs"><h1 style={{ fontSize: 'inherit' }}>Marketing</h1></div>
         <div className="cp-actions">
-          {tab === 'audiences' ? <Link className="btn primary" href="/marketing/audiences/new">New audience</Link> : <Link className="btn primary" href="/marketing/campaigns/new">New campaign</Link>}
+          {tab === 'audiences' ? <Link className="btn primary" href="/marketing/audiences/new">New audience</Link> : tab === 'social' ? <Link className="btn primary" href="/marketing/social/new">New post</Link> : <Link className="btn primary" href="/marketing/campaigns/new">New campaign</Link>}
         </div>
         <Tabs base="/marketing" current={tab} items={tabs} />
       </div>
+      {tab === 'social' && (posts.length === 0 ? <div className="empty">No posts yet. Write one once and publish it to Facebook and Instagram, now or at a time you choose.</div> : (
+        <div className="table-wrap"><table>
+          <thead><tr><th>When</th><th>Post</th><th>Channels</th><th>Status</th></tr></thead>
+          <tbody>{posts.map((p) => (
+            <tr key={p.id}><td style={{ whiteSpace: 'nowrap' }}>{p.publishedAt ? fmtDateTime(p.publishedAt) : p.scheduledAt ? fmtDateTime(p.scheduledAt) : <span className="muted">Draft</span>}</td>
+              <td><Link href={`/marketing/social/${p.id}`}><strong>{(p.text || '(picture only)').slice(0, 90)}{p.text.length > 90 ? '…' : ''}</strong></Link>{p.media && <span className="muted" style={{ display: 'block', fontSize: 12.5 }}>With a picture</span>}</td>
+              <td>{p.channels.map((c) => { const r = p.results[c]; return <span key={c} className={`badge ${r ? (r.ok ? 'b-green' : 'b-red') : ''}`} style={{ marginRight: 4 }}>{c === 'facebook' ? 'Facebook' : 'Instagram'}{r ? (r.ok ? ' ✓' : ' ✗') : ''}</span>; })}</td>
+              <td><span className={`badge ${{ published: 'b-green', partial: 'b-amber', failed: 'b-red', scheduled: 'b-blue', publishing: 'b-amber', draft: '' }[p.status]}`}>{{ published: 'Published', partial: 'Partly published', failed: 'Failed', scheduled: 'Scheduled', publishing: 'Publishing', draft: 'Draft' }[p.status]}</span></td></tr>))}
+          </tbody></table></div>
+      ))}
       {!settings.provider && tab !== 'connection' && <p className="banner">Campaigns need Mailchimp or Brevo. {user.role === 'admin' ? <Link href="/marketing?tab=connection">Connect one</Link> : 'Ask an administrator to connect one'}; you can prepare audiences and drafts meanwhile.</p>}
       {tab === 'campaigns' && (campaigns.length === 0 ? <div className="empty">No campaigns yet. Create an audience, then a campaign: an offer, a newsletter or a seasonal announcement.</div> : (
         <div className="table-wrap"><table>
