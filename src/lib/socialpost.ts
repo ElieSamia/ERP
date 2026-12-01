@@ -6,7 +6,7 @@ import { CHANNELS, checkPost, getSocialSettings } from './social';
 export const postSchema = z.object({
   text: z.string().max(5000).default(''),
   mediaToken: z.string().max(40).default(''),
-  channels: z.array(z.enum(CHANNELS.map(([k]) => k) as ['facebook', 'instagram'])).max(2),
+  channels: z.array(z.enum(CHANNELS.map(([k]) => k) as ['facebook', 'instagram', 'threads', 'x'])).max(4),
   when: z.enum(['draft', 'schedule']),
   scheduledAt: z.string().default(''),
 });

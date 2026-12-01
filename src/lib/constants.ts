@@ -70,8 +70,8 @@ export const CHANNEL: Record<string, Channel> = { customer: 'B2C', agency: 'B2B'
 export type MarkupType = 'percent' | 'amount';
 export const MARKUP_TYPES = [['percent', '%'], ['amount', 'USD']] as const;
 /** Default markup per channel: a percentage of the cost, or a fixed amount in USD added to each service. */
-export type Pricing = Record<Channel, number> & { modes: Record<Channel, MarkupType> };
-export const DEFAULT_PRICING: Pricing = { B2C: 15, B2B: 8, Corporate: 10, modes: { B2C: 'percent', B2B: 'percent', Corporate: 'percent' } };
+export type Pricing = Record<Channel, number> & { modes: Record<Channel, MarkupType>; /** Days after departure a booking still counts as active. */ activeDays: number };
+export const DEFAULT_PRICING: Pricing = { B2C: 15, B2B: 8, Corporate: 10, modes: { B2C: 'percent', B2B: 'percent', Corporate: 'percent' }, activeDays: 3 };
 export const fmtMarkup = (m: number, t?: MarkupType) => (t === 'amount' ? new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(m || 0) : `${m || 0}%`);
 
 export const r2 = (n: number) => Math.round((Number(n) || 0) * 100) / 100;

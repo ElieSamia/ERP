@@ -78,6 +78,7 @@ export async function getPricing(): Promise<Pricing> {
   return {
     B2C: d?.B2C ?? DEFAULT_PRICING.B2C, B2B: d?.B2B ?? DEFAULT_PRICING.B2B, Corporate: d?.Corporate ?? DEFAULT_PRICING.Corporate,
     modes: { ...DEFAULT_PRICING.modes, ...(d?.modes || {}) },
+    activeDays: d?.activeDays ?? DEFAULT_PRICING.activeDays,
   };
 }
 

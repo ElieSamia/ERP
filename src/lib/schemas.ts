@@ -101,6 +101,7 @@ export const pricingSchema = z.object({
   B2B: z.coerce.number().min(0, 'Markups can’t be negative.').max(100000),
   Corporate: z.coerce.number().min(0, 'Markups can’t be negative.').max(100000),
   modes: z.object({ B2C: markupMode, B2B: markupMode, Corporate: markupMode }).default({ B2C: 'percent', B2B: 'percent', Corporate: 'percent' }),
+  activeDays: z.coerce.number().int('Use whole days.').min(0, 'Use 0 or more days.').max(365, 'Up to 365 days.').default(3),
 }).refine((p) => (['B2C', 'B2B', 'Corporate'] as const).every((k) => p.modes[k] === 'amount' || p[k] <= 1000), { message: 'A percentage markup can’t be above 1000%.' });
 
 /* ---------- Invoicing, purchasing and expenses ---------- */

@@ -43,7 +43,7 @@ export async function calendarEvents(from: string, to: string): Promise<CalEvent
     for (const l of (b.lines as { id: string; type: string; desc: string; date: string; dateTo: string }[]) || []) {
       // Flights are already shown as departures and returns; other services show on their own dates.
       if (l.type === 'flight' && b.tripType !== 'service') continue;
-      const name = (l.desc || l.type).split('\n')[0].slice(0, 60);
+      const name = String(l.desc || l.type || 'Service').split('\n')[0].slice(0, 60);
       if (inRange(l.date)) ev.push({ id: `svc-${b._id}-${l.id}`, date: l.date, kind: 'service', title: `${l.type === 'hotel' ? 'Check-in' : 'Service'}: ${name}`, sub: `${b.ref}, ${cname(b.contactId)}`, href });
       if (l.type === 'hotel' && inRange(l.dateTo)) ev.push({ id: `svo-${b._id}-${l.id}`, date: l.dateTo, kind: 'service', title: `Check-out: ${name}`, sub: `${b.ref}, ${cname(b.contactId)}`, href });
     }
