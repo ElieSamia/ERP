@@ -23,11 +23,13 @@ function LinkBox({ url, onClose, name, mail }: { url: string; onClose: () => voi
 }
 
 /** Portal users of one account, managed by your staff. */
-export function PortalUsersPanel({ contactId, contactName, initial, roles, endpoint = '/api/b2b/users', selfId }: {
+export function PortalUsersPanel({ contactId, contactName, initial, roles, endpoint = '/api/b2b/users', selfId, supplierRoles }: {
   contactId: string; contactName: string; initial: PortalAccountUser[]; roles: PortalRole[]; endpoint?: string; selfId?: string;
+  /** For agencies that also sell to us: the supplier roles, so each person can buy, sell, or both. */
+  supplierRoles?: PortalRole[];
 }) {
   const [users, setUsers] = useState(initial);
-  const [n, setN] = useState({ name: '', email: '', roleId: roles[0]?.id ?? 'admin' });
+  const [n, setN] = useState({ name: '', email: '', roleId: roles[0]?.id ?? 'admin', supplierRoleId: '' });
   const [link, setLink] = useState<null | { url: string; name: string; mail?: Mail }>(null);
   const [editing, setEditing] = useState<null | { id: string; name: string; email: string }>(null);
   const toast = useToast();
@@ -35,7 +37,7 @@ export function PortalUsersPanel({ contactId, contactName, initial, roles, endpo
   async function invite() {
     try {
       const r = await api<{ users: PortalAccountUser[]; inviteUrl: string; mail?: Mail }>(endpoint, 'POST', portalSide ? n : { ...n, contactId });
-      setUsers(r.users); setLink({ url: r.inviteUrl, name: n.name, mail: r.mail }); setN({ name: '', email: '', roleId: n.roleId });
+      setUsers(r.users); setLink({ url: r.inviteUrl, name: n.name, mail: r.mail }); setN({ name: '', email: '', roleId: n.roleId, supplierRoleId: n.supplierRoleId });
     } catch (e) { toast((e as Error).message, 'err'); }
   }
   async function patch(u: PortalAccountUser, body: Record<string, unknown>) {
@@ -47,17 +49,21 @@ export function PortalUsersPanel({ contactId, contactName, initial, roles, endpo
       if (!Array.isArray(r) && r.inviteUrl) setLink({ url: r.inviteUrl, name: u.name, mail: r.mail }); else toast('Updated.');
     } catch (e) { toast((e as Error).message, 'err'); }
   }
-  const roleOpts = roles.map((r) => [r.id, r.name] as [string, string]);
+  const two = !!supplierRoles;
+  const roleOpts: [string, string][] = [...(two ? [['', 'None (no buying)'] as [string, string]] : []), ...roles.map((r) => [r.id, r.name] as [string, string])];
+  const supOpts: [string, string][] = [['', 'None (no selling)'], ...(supplierRoles ?? []).map((r) => [r.id, r.name] as [string, string])];
+  const nameOf = (id?: string) => [...roles, ...(supplierRoles ?? [])].find((r) => r.id === id)?.name ?? '—';
   return (
     <section className="sheet">
       <h2>People at {contactName}</h2>
       <div className="table-wrap"><table>
-        <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th><th>Last sign-in</th><th><span className="sr">Actions</span></th></tr></thead>
+        <thead><tr><th>Name</th><th>Email</th><th>{two ? 'Buying role' : 'Role'}</th>{two && <th>Selling role</th>}<th>Status</th><th>Last sign-in</th><th><span className="sr">Actions</span></th></tr></thead>
         <tbody>
           {users.map((u) => (
             <tr key={u.id}>
               <td><strong>{u.name}</strong>{u.id === selfId && <span className="muted"> (you)</span>}</td><td>{u.email} <button className="linkbtn" onClick={() => setEditing({ id: u.id, name: u.name, email: u.email })} aria-label={`Edit ${u.name}`}>Edit</button></td>
-              <td>{u.id === selfId ? roles.find((r) => r.id === u.roleId)?.name : <select aria-label={`Role for ${u.name}`} value={u.roleId} onChange={(e) => patch(u, { roleId: e.target.value })}>{roleOpts.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>}</td>
+              <td>{u.id === selfId ? nameOf(u.roleId) : <select aria-label={`Role for ${u.name}`} value={u.roleId} onChange={(e) => patch(u, { roleId: e.target.value })}>{roleOpts.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>}</td>
+              {two && <td>{u.id === selfId ? nameOf(u.supplierRoleId) : <select aria-label={`Selling role for ${u.name}`} value={u.supplierRoleId ?? ''} onChange={(e) => patch(u, { supplierRoleId: e.target.value })}>{supOpts.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>}</td>}
               <td>{!u.active ? <span className="badge">Inactive</span> : u.invited ? <span className="badge b-amber">Invited</span> : <span className="badge b-green">Active</span>}</td>
               <td>{u.lastLogin ? fmtDateTime(u.lastLogin) : 'Never'}</td>
               <td style={{ whiteSpace: 'nowrap', textAlign: 'right' }}>{u.id !== selfId && <>
@@ -65,14 +71,15 @@ export function PortalUsersPanel({ contactId, contactName, initial, roles, endpo
                 <button className="btn" onClick={() => patch(u, { active: !u.active })}>{u.active ? 'Deactivate' : 'Activate'}</button></>}</td>
             </tr>
           ))}
-          {users.length === 0 && <tr><td colSpan={6} className="muted">No users yet. Invite the first one below.</td></tr>}
+          {users.length === 0 && <tr><td colSpan={two ? 7 : 6} className="muted">No users yet. Invite the first one below.</td></tr>}
         </tbody>
       </table></div>
       <h3 className="sub3">Invite someone</h3>
       <div className="grid">
         <TextField id="pu-name" label="Name" value={n.name} onChange={(v) => setN({ ...n, name: v })} />
         <TextField id="pu-email" label="Email" type="email" value={n.email} onChange={(v) => setN({ ...n, email: v })} />
-        <SelectField id="pu-role" label="Role" value={n.roleId} options={roleOpts} onChange={(v) => setN({ ...n, roleId: v })} />
+        <SelectField id="pu-role" label={two ? 'Buying role (requests, bookings, invoices)' : 'Role'} value={n.roleId} options={roleOpts} onChange={(v) => setN({ ...n, roleId: v })} />
+        {two && <SelectField id="pu-srole" label="Selling role (our purchase orders, their bills)" value={n.supplierRoleId} options={supOpts} onChange={(v) => setN({ ...n, supplierRoleId: v })} />}
       </div>
       <div className="addrow"><button className="btn primary" onClick={invite}>Create invitation</button></div>
       <p className="hint">Invited people set their own password from the link. Deactivating someone signs them out at once.</p>

@@ -28,7 +28,12 @@ export function PaymentBox({ title, payments, accounts, balance, canPay, onPay, 
       <h2>{title}</h2>
       {payments.length ? (
         <ul className="paylist">
-          {payments.map((p) => p.method === 'credit' ? (
+          {payments.map((p) => p.method === 'recon' ? (
+            <li key={p.id} className={p.cancelled ? 'cancelled' : ''}>
+              <span>Settled by reconciliation <strong>{p.ref}</strong>, {fmtDate(p.date)}{p.cancelled && <small style={{ display: 'block' }}>Cancelled {fmtDate(p.cancelled.at)}: {p.cancelled.reason}</small>}</span>
+              <span className="payr"><b>{money(p.amount, currency)}</b>{p.reconId && <a className="btn" href={`/print/recon/${p.reconId}`} target="_blank" rel="noopener">Print</a>}</span>
+            </li>
+          ) : p.method === 'credit' ? (
             <li key={p.id}>
               <span>Credit note <strong>{p.ref}</strong> applied, {fmtDate(p.date)}</span>
               <span className="payr"><b>{money(p.amount, currency)}</b>{p.creditId && <a className="btn" href={`/print/credit/${p.creditId}`} target="_blank" rel="noopener">Print credit note</a>}</span>
@@ -54,7 +59,7 @@ export function PaymentBox({ title, payments, accounts, balance, canPay, onPay, 
         </div>
       )}
       {canPay && <p className="hint">Balance due: {money(balance, currency)}. The receipt opens once the payment is saved.</p>}
-      {onCancel && payments.some((p) => p.method !== 'credit' && !p.cancelled) && <p className="hint">Cancel payment is for mistakes (wrong amount, wrong invoice, a bounced cheque). To give money back for a cancelled or changed trip, use a credit note and a refund.</p>}
+      {onCancel && payments.some((p) => p.method !== 'credit' && p.method !== 'recon' && !p.cancelled) && <p className="hint">Cancel payment is for mistakes (wrong amount, wrong invoice, a bounced cheque). To give money back for a cancelled or changed trip, use a credit note and a refund.</p>}
     </section>
   );
 }
