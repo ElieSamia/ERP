@@ -103,7 +103,7 @@ export async function syncAccounting() {
         ...(t.vat ? [L(acc.vatOut, 0, t.vat, `VAT ${num}`, partner)] : [])],
     });
     for (const p of (inv.payments || []) as Pay[]) {
-      if (p.method === 'credit') continue; // a credit note applied here: booked by the credit note itself
+      if (p.method === 'credit' || p.method === 'recon') continue; // booked by the credit note or the reconciliation itself
       const amt = r2(p.amount / rate);
       const spec: Spec = {
         journal: p.accountId, date: p.date, label: `Receipt ${p.ref} for ${num}`, partnerId: partner, origin,
@@ -122,7 +122,7 @@ export async function syncAccounting() {
         ...(t.vat ? [L(acc.vatIn, t.vat, 0, `VAT ${po.ref}`, partner)] : []), L(acc.payable, 0, t.total, ref, partner)],
     });
     for (const p of (po.payments || []) as Pay[]) {
-      if (p.method === 'credit') continue;
+      if (p.method === 'credit' || p.method === 'recon') continue;
       const spec: Spec = {
         journal: p.accountId, date: p.date, label: `Voucher ${p.ref} for ${po.ref}`, partnerId: partner, origin,
         lines: [L(acc.payable, p.amount, 0, String(po.ref), partner), L(paymentLedger(fin, acc, p.accountId), 0, p.amount, p.ref, partner)],
@@ -130,6 +130,16 @@ export async function syncAccounting() {
       want.set(`purchase:${id}:pay:${p.id}`, spec);
       if (p.cancelled) want.set(`purchase:${id}:pay:${p.id}:cancel`, reversal(spec, p.cancelled.at, `Voucher ${p.ref} cancelled`));
     }
+  }
+  // Reconciliations: what we owe the agency (401) settles what it owes us (411), for the matched amount.
+  for (const r of await d.collection('recons').find({}).toArray()) {
+    const id = String(r._id), partner = String(r.partnerId), amt = Number(r.amount);
+    const spec: Spec = {
+      journal: 'OD', date: r.date, label: `Reconciliation ${r.number}: bills against invoices`, partnerId: partner, origin: { model: 'contact', id: partner },
+      lines: [L(acc.payable, amt, 0, String(r.number), partner), L(acc.receivable, 0, amt, String(r.number), partner)],
+    };
+    want.set(`recon:${id}`, spec);
+    if (r.cancelled) want.set(`recon:${id}:cancel`, reversal(spec, r.cancelled.at, `Reconciliation ${r.number} cancelled`));
   }
   // Credit notes reverse the sale (or the purchase); refunds move the money back.
   for (const c of await d.collection('credits').find({}).toArray()) {

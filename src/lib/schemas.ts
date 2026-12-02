@@ -12,6 +12,7 @@ export const contactSchema = z.object({
   creditLimit: z.coerce.number().min(0, 'The credit limit can’t be negative.').default(0),
   marketing: z.enum(['yes', 'no']).default('yes'),
   waMarketing: z.enum(['yes', 'no']).default('no'),
+  alsoSupplier: z.boolean().default(false),
   tags: z.array(z.string().trim().min(1).max(30)).max(20).default([]).transform((t) => [...new Set(t.map((x) => x.replace(/\s+/g, ' ')))]),
   portalAccess: z.enum(['yes', 'no']).default('no'),
   notes: text,

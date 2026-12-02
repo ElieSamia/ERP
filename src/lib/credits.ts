@@ -143,6 +143,7 @@ export async function cancelPayment(side: Side, docId: string, payId: string, re
   const p = (doc?.payments as Payment[] | undefined)?.find((x) => x.id === payId);
   if (!doc || !p) throw new HttpError(404, 'Payment not found.');
   if (p.method === 'credit') throw new HttpError(409, 'That’s a credit note applied here, not a payment.');
+  if (p.method === 'recon') throw new HttpError(409, 'That’s a reconciliation: cancel it from the agency’s page.');
   if (p.cancelled) throw new HttpError(409, 'This payment is already cancelled.');
   await d.collection(COL[side]).updateOne({ _id: doc._id, 'payments.id': payId }, { $set: { 'payments.$.cancelled': { at: new Date().toISOString().slice(0, 10), by, reason } } });
   await settle(side, doc._id);

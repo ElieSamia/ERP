@@ -12,6 +12,8 @@ export type Contact = {
   marketing: 'yes' | 'no';
   /** WhatsApp offers need their own consent (Meta's rule); off unless the customer agreed. */
   waMarketing?: 'yes' | 'no';
+  /** An agency that also sells to us: usable as a supplier, with both balances. */
+  alsoSupplier?: boolean;
   tags?: string[];
   portalAccess: 'yes' | 'no';
   notes: string;
@@ -105,7 +107,7 @@ import type { InvoiceStatus, PurchaseStatus, ExpenseStatus } from './constants';
 
 export type TaxLine = { id: string; type: ServiceType; desc: string; amount: number; vat: number };
 /** A payment; method 'credit' is a credit note applied to the document (creditId says which). Cancelled ones stay listed. */
-export type Payment = { id: string; ref: string; date: string; amount: number; method: string; accountId: string; by: string; creditId?: string; cancelled?: { at: string; by: string; reason: string } };
+export type Payment = { id: string; ref: string; date: string; amount: number; method: string; accountId: string; by: string; creditId?: string; reconId?: string; cancelled?: { at: string; by: string; reason: string } };
 export type Invoice = {
   id: string; number: string | null; contactId: string; contactName?: string; bookingId?: string; bookingRef?: string;
   date: string; dueDate: string; status: InvoiceStatus; lines: TaxLine[]; payments: Payment[]; notes: string; createdAt?: string;
@@ -144,4 +146,4 @@ export type Request = {
   status: RequestStatus; quote: { amount: number; validUntil: string; notes: string; sentAt: string } | null; approvalBy?: string;
   bookingId?: string; bookingRef?: string; leadId?: string; messages: ReqMessage[]; docs: BookingDoc[]; createdAt: string;
 };
-export type PortalAccountUser = { id: string; contactId: string; name: string; email: string; roleId: string; active: boolean; invited: boolean; lastLogin?: string };
+export type PortalAccountUser = { id: string; contactId: string; name: string; email: string; roleId: string; supplierRoleId?: string; active: boolean; invited: boolean; lastLogin?: string };

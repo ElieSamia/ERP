@@ -1,7 +1,7 @@
 import { ObjectId, type Document, type WithId } from 'mongodb';
 import { db } from './db';
 import { escapeRegex, HttpError, oid } from './api';
-import { totals, docTotals, CHANNEL, DEFAULT_PRICING, type Pricing } from './constants';
+import { totals, docTotals, CHANNEL, DEFAULT_PRICING, type Pricing, SUPPLIER_FILTER } from './constants';
 import type { Booking, Option } from './types';
 import { publicDocs } from './attachments';
 
@@ -69,8 +69,8 @@ export async function listBookings(opts: { q?: string; status?: string } = {}) {
 }
 
 export async function listSuppliers(): Promise<Option[]> {
-  const cs = await (await db()).collection('contacts').find({ type: 'supplier' }, { projection: { name: 1 } }).sort({ name: 1 }).toArray();
-  return cs.map((c) => ({ id: String(c._id), name: String(c.name) }));
+  const cs = await (await db()).collection('contacts').find(SUPPLIER_FILTER, { projection: { name: 1, type: 1 } }).sort({ name: 1 }).toArray();
+  return cs.map((c) => ({ id: String(c._id), name: c.type === 'agency' ? `${c.name} (agency)` : String(c.name) }));
 }
 
 export async function getPricing(): Promise<Pricing> {
@@ -109,7 +109,7 @@ export async function checkReferences(contactId: string, supplierIds: string[]) 
   const ids = [...new Set(supplierIds.filter(Boolean))];
   if (ids.length) {
     if (ids.some((x) => !ObjectId.isValid(x))) throw new HttpError(400, 'One of the suppliers no longer exists. Choose it again.');
-    const n = await d.collection('contacts').countDocuments({ _id: { $in: ids.map((x) => new ObjectId(x)) }, type: 'supplier' });
+    const n = await d.collection('contacts').countDocuments({ _id: { $in: ids.map((x) => new ObjectId(x)) }, ...SUPPLIER_FILTER });
     if (n !== ids.length) throw new HttpError(400, 'One of the suppliers no longer exists. Choose it again.');
   }
   return c;

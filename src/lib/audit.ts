@@ -27,6 +27,8 @@ const RULES: [RegExp, AuditKind, string][] = [
   [/^\/api\/(invoices|purchases)\/[^/]+\/payments\/[^/]+\/cancel/, 'finance', 'Payment cancelled'],
   [/^\/api\/(invoices|purchases)\/[^/]+\/credit/, 'finance', 'Credit note created'],
   [/^\/api\/credits\/[^/]+\/(refund|refunds|allocate)/, 'finance', 'Refund or credit applied'],
+  [/^\/api\/recons\/[^/]+\/cancel/, 'finance', 'Reconciliation cancelled'],
+  [/^\/api\/recons$/, 'finance', 'Reconciliation made'],
 ];
 export function autoAuditFor(path: string, method: string): [AuditKind, string] | null {
   if (method === 'GET') return null;

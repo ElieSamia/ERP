@@ -100,7 +100,7 @@ export function travelDates(b: Datable) {
 }
 
 /* ---------- Printable documents and share links ---------- */
-export type DocKind = 'confirm' | 'vouchers' | 'invoice' | 'receipt' | 'po' | 'voucher' | 'statement' | 'supstatement' | 'credit' | 'refund';
+export type DocKind = 'confirm' | 'vouchers' | 'invoice' | 'receipt' | 'po' | 'voucher' | 'statement' | 'supstatement' | 'credit' | 'refund' | 'recon';
 export const SHARE_DAYS = 30;
 
 /* ---------- Invoicing, purchasing and expenses (phase 3) ---------- */
@@ -317,7 +317,7 @@ export type DocLayout = { title: string; accent: string; showLogo: boolean; show
 export const LAYOUT_KINDS: [DocKind, string][] = [
   ['confirm', 'Booking confirmation'], ['vouchers', 'Hotel voucher'], ['invoice', 'Invoice'], ['receipt', 'Payment receipt'],
   ['po', 'Purchase order'], ['voucher', 'Payment voucher'], ['statement', 'Statement of account'], ['supstatement', 'Supplier statement'],
-  ['credit', 'Credit note'], ['refund', 'Refund voucher'],
+  ['credit', 'Credit note'], ['refund', 'Refund voucher'], ['recon', 'Reconciliation statement'],
 ];
 const L = (title: string, showTax: boolean, note: string, sigs?: [string, string]): DocLayout =>
   ({ title, accent: '#0E6B6B', showLogo: true, showTax, showSigs: !!sigs, sig1: sigs?.[0] ?? 'Signature', sig2: sigs?.[1] ?? 'Signature', note, terms: '' });
@@ -333,6 +333,7 @@ export const DEFAULT_LAYOUTS: Record<DocKind, DocLayout> = {
   supstatement: L('Supplier statement', true, 'Bills appear here once we have recorded them. Please contact us if anything is missing.'),
   credit: L('Credit note', true, 'This credit note reduces or cancels the invoice shown above.'),
   refund: L('Refund voucher', true, '', ['Paid by', 'Received by']),
+  recon: L('Reconciliation statement', true, 'Amounts settled against each other; only the difference is paid.', ['For us', 'For you']),
 };
 export type Appearance = { preset: string; mode: 'system' | 'light' | 'dark'; font: 'instrument' | 'system' | 'serif'; density: 'comfortable' | 'compact'; corners: 'rounded' | 'square'; showLogo: boolean };
 export const DEFAULT_APPEARANCE: Appearance = { preset: 'teal', mode: 'system', font: 'instrument', density: 'comfortable', corners: 'rounded', showLogo: true };
@@ -345,3 +346,7 @@ export const PRESETS: Record<string, { name: string; light: [string, string, str
   sunset: { name: 'Sunset', light: ['#B4532A', '#F7E3D8', '#4A2412'], dark: ['#EE9A72', '#3A2218', '#24130B'] },
   graphite: { name: 'Graphite', light: ['#3E4A55', '#E3E8EC', '#1E252C'], dark: ['#A5B4C2', '#252E36', '#12171C'] },
 };
+
+/** Who can be used as a supplier: suppliers, and agencies that also sell to the agency ("also a supplier"). */
+export const SUPPLIER_FILTER = { $or: [{ type: 'supplier' }, { type: 'agency', alsoSupplier: true }] };
+export const isSupplier = (c: Record<string, unknown> | null | undefined) => !!c && (c.type === 'supplier' || (c.type === 'agency' && c.alsoSupplier === true));

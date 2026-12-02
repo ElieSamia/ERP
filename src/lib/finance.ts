@@ -1,3 +1,4 @@
+import { isSupplier } from './constants';
 import { randomUUID } from 'crypto';
 import { ObjectId, type Document, type WithId } from 'mongodb';
 import { db } from './db';
@@ -31,7 +32,7 @@ const pad = (n: number) => String(n).padStart(4, '0');
 
 /* ---------- Mapping documents for the browser ---------- */
 const lines = (x: unknown) => ((x as TaxLine[]) || []).map((l) => ({ id: l.id, type: l.type, desc: l.desc || '', amount: Number(l.amount) || 0, vat: Number(l.vat) || 0 }));
-const pays = (x: unknown) => ((x as Payment[]) || []).map((p) => ({ id: p.id, ref: p.ref, date: p.date, amount: Number(p.amount) || 0, method: p.method, accountId: p.accountId, by: p.by, ...(p.creditId ? { creditId: p.creditId } : {}), ...(p.cancelled ? { cancelled: p.cancelled } : {}) }));
+const pays = (x: unknown) => ((x as Payment[]) || []).map((p) => ({ id: p.id, ref: p.ref, date: p.date, amount: Number(p.amount) || 0, method: p.method, accountId: p.accountId, by: p.by, ...(p.creditId ? { creditId: p.creditId } : {}), ...(p.reconId ? { reconId: p.reconId } : {}), ...(p.cancelled ? { cancelled: p.cancelled } : {}) }));
 const iso = (v: unknown) => (v instanceof Date ? v.toISOString() : (v as string | undefined));
 
 export const toInvoice = (d: WithId<Document>): Invoice => ({
@@ -210,7 +211,7 @@ export async function checkExpense(data: { categoryId: string; paidFrom: string;
   if (data.paidFrom === 'supplier' && !data.supplierId) throw new HttpError(400, 'Choose the vendor you’ll pay later.');
   if (data.supplierId) {
     const s = await (await db()).collection('contacts').findOne({ _id: oid(data.supplierId) });
-    if (!s || s.type !== 'supplier') throw new HttpError(400, 'Choose a supplier as the vendor.');
+    if (!isSupplier(s)) throw new HttpError(400, 'Choose a supplier as the vendor.');
   }
 }
 

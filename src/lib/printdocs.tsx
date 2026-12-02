@@ -15,7 +15,7 @@ import type { Contact } from './types';
 /** Every printable document, used by the staff print pages and by public share links. */
 export type { DocKind };
 export const DOC_KIND_NAMES: Record<DocKind, string> = {
-  confirm: 'booking confirmation', vouchers: 'hotel vouchers', invoice: 'invoice', receipt: 'payment receipt', po: 'purchase order', voucher: 'payment voucher', statement: 'statement of account', supstatement: 'supplier statement', credit: 'credit note', refund: 'refund voucher',
+  confirm: 'booking confirmation', vouchers: 'hotel vouchers', invoice: 'invoice', receipt: 'payment receipt', po: 'purchase order', voucher: 'payment voucher', statement: 'statement of account', supstatement: 'supplier statement', credit: 'credit note', refund: 'refund voucher', recon: 'reconciliation statement',
 };
 export type LoadedDoc = {
   title: string; number: string; party: Contact | null; model: 'booking' | 'invoice' | 'purchase' | 'contact'; recordId: string;
@@ -34,7 +34,7 @@ export async function loadDoc(kind: DocKind, id: string, pid?: string, opts: { p
     const rows: Row[] = [];
     for (const p of pos) {
       rows.push({ date: p.billDate || p.orderDate, ref: p.billRef || p.ref, text: `Bill for ${p.ref}${p.bookingRef ? `, booking ${p.bookingRef}` : ''}`, billed: docTotals(p.lines).total, paid: 0 });
-      for (const x of p.payments) if (!x.cancelled && x.method !== 'credit') rows.push({ date: x.date, ref: x.ref, text: `Payment for ${p.ref}`, billed: 0, paid: x.amount });
+      for (const x of p.payments) if (!x.cancelled && x.method !== 'credit') rows.push({ date: x.date, ref: x.ref, text: x.method === 'recon' ? `Settled against our invoices (${p.billRef || p.ref})` : `Payment for ${p.ref}`, billed: 0, paid: x.amount });
     }
     const { listCredits } = await import('./credits');
     for (const c of await listCredits({ partnerId: id, side: 'supplier' })) {
@@ -61,6 +61,9 @@ export async function loadDoc(kind: DocKind, id: string, pid?: string, opts: { p
   }
 
   if (kind === 'statement') {
+    // An agency that also sells to us: the statement shows what we owe it too, and the net.
+    const sc = await (await db()).collection('contacts').findOne({ _id: new ObjectId(id) }, { projection: { type: 1, alsoSupplier: 1 } }).catch(() => null);
+    const both = sc?.type === 'agency' && sc.alsoSupplier === true ? await (await import('./recon')).bothSides(id) : null;
     const contact = await getContact(id);
     if (!contact) return null;
     const invs = (await listInvoices({})).filter((i) => i.contactId === id && i.status !== 'draft');
@@ -70,7 +73,7 @@ export async function loadDoc(kind: DocKind, id: string, pid?: string, opts: { p
       // The statement is in USD: other-currency invoices are converted at their own rate, with the original amount noted.
       const u = (n: number) => r2(n / (i.rate || 1)), cur = i.currency !== 'USD' ? ` (${money(docTotals(i.lines).total, i.currency)})` : '';
       rows.push({ date: i.date, ref: i.number ?? '', text: `Invoice, due ${fmtDate(i.dueDate)}${cur}`, charge: u(docTotals(i.lines).total), paid: 0 });
-      for (const p of i.payments) if (!p.cancelled && p.method !== 'credit') rows.push({ date: p.date, ref: p.ref, text: `Payment for ${i.number}`, charge: 0, paid: u(p.amount) });
+      for (const p of i.payments) if (!p.cancelled && p.method !== 'credit') rows.push({ date: p.date, ref: p.ref, text: p.method === 'recon' ? `Settled against your bills (${i.number})` : `Payment for ${i.number}`, charge: 0, paid: u(p.amount) });
     }
     const { listCredits } = await import('./credits');
     for (const c of await listCredits({ partnerId: id, side: 'customer' })) {
@@ -93,7 +96,8 @@ export async function loadDoc(kind: DocKind, id: string, pid?: string, opts: { p
             <thead><tr><th>Date</th><th>Reference</th><th>Description</th><th className="r">Invoices</th><th className="r">Payments</th><th className="r">Balance</th></tr></thead>
             <tbody>{rows.length ? rows.map((x, i) => { run = r2(run + x.charge - x.paid); return <tr key={i}><td>{fmtDate(x.date)}</td><td>{x.ref}</td><td>{x.text}</td><td className="r">{x.charge ? money(x.charge) : ''}</td><td className="r">{x.paid ? money(x.paid) : ''}</td><td className="r">{money(run)}</td></tr>; }) : <tr><td colSpan={6}>No invoices yet.</td></tr>}</tbody>
           </table>
-          <div className="tot"><div className="g"><span>Balance due</span><span>{money(run)}</span></div></div>
+          <div className="tot"><div className="g"><span>Balance due</span><span>{money(run)}</span></div>
+            {both && <><div><span>We owe you (open bills)</span><span>{money(both.weOwe)}</span></div><div className="g"><span>{both.net >= 0 ? 'Net: you owe us' : 'Net: we owe you'}</span><span>{money(Math.abs(r2(run - both.weOwe)))}</span></div></>}</div>
           <h3>Ageing of open invoices</h3>
           <table><thead><tr>{AGE.map(([, l]) => <th key={l} className="r">{l}</th>)}</tr></thead><tbody><tr>{AGE.map(([k]) => <td key={k} className="r">{money(ages[k])}</td>)}</tr></tbody></table>
           <PaperFoot company={company} layout={L} note="Please contact us if anything on this statement looks wrong." />
@@ -157,6 +161,31 @@ export async function loadDoc(kind: DocKind, id: string, pid?: string, opts: { p
     };
   }
 
+  if (kind === 'recon') {
+    const { getRecon } = await import('./recon');
+    const r = await getRecon(id);
+    if (!r) return null;
+    const contact = await getContact(r.partnerId);
+    return {
+      party: contact, model: 'contact' as never, recordId: r.partnerId, back: `/contacts/${r.partnerId}`, backLabel: 'Back to the agency', title: 'Reconciliation statement', number: r.number,
+      node: (
+        <article className="paper" style={paperStyle(L)}>
+          <PaperHead company={company} layout={L} title="Reconciliation statement" number={r.number} party={contact} partyLabel="With" showTax stamp={r.cancelled ? 'Cancelled' : undefined}
+            meta={[['Date', fmtDate(r.date)], ['Amount reconciled', money(r.amount)]]} />
+          <h3>Your invoices from us, settled</h3>
+          <table><thead><tr><th>Invoice</th><th className="r">Amount settled</th></tr></thead>
+            <tbody>{r.invoices.map((x) => <tr key={x.docId}><td>{x.ref}</td><td className="r">{money(x.amount)}</td></tr>)}</tbody></table>
+          <h3>Your bills to us, settled</h3>
+          <table><thead><tr><th>Bill</th><th className="r">Amount settled</th></tr></thead>
+            <tbody>{r.bills.map((x) => <tr key={x.docId}><td>{x.ref}</td><td className="r">{money(x.amount)}</td></tr>)}</tbody></table>
+          <div className="tot"><div className="g"><span>Settled against each other</span><span>{money(r.amount)}</span></div></div>
+          {r.notes && <p><b>Notes:</b> {r.notes}</p>}
+          {r.cancelled && <p><b>Cancelled</b> {fmtDate(r.cancelled.at)}: {r.cancelled.reason}</p>}
+          <PaperFoot company={company} layout={L} />
+        </article>
+      ),
+    };
+  }
   if (kind === 'credit' || kind === 'refund') {
     const { getCredit } = await import('./credits');
     const c = await getCredit(id);

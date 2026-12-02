@@ -53,7 +53,10 @@ export async function createPortalSession(u: { id: string; name: string; email: 
 }
 export async function destroyPortalSession() { (await cookies()).delete(PORTAL_COOKIE); }
 
-export type PortalCtx = { userId: string; name: string; email: string; contactId: string; contactName: string; contactType: string; side: PortalSide; role: PortalRole; perms: Perms };
+export type PortalCtx = { userId: string; name: string; email: string; contactId: string; contactName: string; contactType: string; side: PortalSide; role: PortalRole; perms: Perms; sides: PortalSide[] };
+export const SIDE_COOKIE = 'portal_side';
+/** The sides an account works on: suppliers sell, customers buy, and agencies marked "also a supplier" do both. */
+export const accountSides = (c: Record<string, unknown>): PortalSide[] => (c.type === 'supplier' ? ['supplier'] : c.type === 'agency' && c.alsoSupplier === true ? ['customer', 'supplier'] : ['customer']);
 
 /**
  * Who is signed in to the portal, re-read from the database on every request, so deactivating a user, changing
@@ -69,11 +72,25 @@ export async function getPortalCtx(): Promise<PortalCtx | null> {
   const c = await d.collection('contacts').findOne({ _id: oid(String(u.contactId)) });
   if (!c || c.portalAccess !== 'yes') return null;
   const roles = await getRoles();
-  const side: PortalSide = c.type === 'supplier' ? 'supplier' : 'customer';
-  // A role from the other side never applies: a supplier can't hold a customer role, or the reverse.
-  const found = roles.find((r) => r.id === u.roleId && r.side === side);
-  const role = found ?? BUILTIN_ROLES.find((r) => r.id === (side === 'supplier' ? 's_res' : 'viewer'))!;
-  return { userId: String(u._id), name: String(u.name), email: String(u.email), contactId: String(c._id), contactName: String(c.name), contactType: String(c.type), side, role, perms: role.perms };
+  // A user can hold a customer role (roleId) and, at an agency that also sells to us, a supplier role (supplierRoleId).
+  // A role from the wrong side never applies.
+  const held: Partial<Record<PortalSide, PortalRole>> = {};
+  for (const side of accountSides(c)) {
+    const id = side === 'supplier' && c.type !== 'supplier' ? u.supplierRoleId : u.roleId;
+    const r = roles.find((x) => x.id === id && x.side === side);
+    if (r) held[side] = r;
+  }
+  const sides = (Object.keys(held) as PortalSide[]);
+  if (!sides.length) {
+    // Nothing valid held: fall back to the safest role on the account's main side.
+    const side: PortalSide = c.type === 'supplier' ? 'supplier' : 'customer';
+    held[side] = BUILTIN_ROLES.find((r) => r.id === (side === 'supplier' ? 's_res' : 'viewer'))!;
+    sides.push(side);
+  }
+  const want = (await cookies()).get(SIDE_COOKIE)?.value as PortalSide | undefined;
+  const side = want && held[want] ? want : sides[0];
+  const role = held[side]!;
+  return { userId: String(u._id), name: String(u.name), email: String(u.email), contactId: String(c._id), contactName: String(c.name), contactType: String(c.type), side, role, perms: role.perms, sides };
 }
 export async function requirePortal(check?: (p: Perms) => boolean): Promise<PortalCtx> {
   const ctx = await getPortalCtx();
@@ -83,7 +100,7 @@ export async function requirePortal(check?: (p: Perms) => boolean): Promise<Port
 }
 
 export const toPortalUser = (u: WithId<Document>): PortalAccountUser => ({
-  id: String(u._id), contactId: String(u.contactId), name: String(u.name), email: String(u.email), roleId: String(u.roleId),
+  id: String(u._id), contactId: String(u.contactId), name: String(u.name), email: String(u.email), roleId: String(u.roleId ?? ''), supplierRoleId: String(u.supplierRoleId ?? ''),
   active: !!u.active, invited: !u.passwordHash, lastLogin: u.lastLogin instanceof Date ? u.lastLogin.toISOString() : undefined,
 });
 export async function listPortalUsers(contactId: string) {
@@ -262,16 +279,29 @@ export const roleSchema = z.object({ name: z.string().trim().min(1, 'Name the ro
 export const inviteSchema = z.object({
   name: z.string().trim().min(1, 'Enter the person’s name.').max(100),
   email: z.string().trim().toLowerCase().email('Enter a valid email address.'),
-  roleId: z.string().min(1, 'Choose a role.'),
+  roleId: z.string().default(''),
+  supplierRoleId: z.string().default(''),
 });
+
+/** Checks the roles fit the account: the customer role on the buying side, the supplier role on the selling side. */
+async function checkRoles(c: Document, roleId: string, supplierRoleId: string) {
+  const roles = await getRoles();
+  const sides = accountSides(c);
+  if (c.type === 'supplier') {
+    if (!roles.some((r) => r.id === roleId && r.side === 'supplier')) throw new HttpError(400, 'Choose a supplier role.');
+    return;
+  }
+  if (roleId && !roles.some((r) => r.id === roleId && r.side === 'customer')) throw new HttpError(400, 'Choose a customer role.');
+  if (supplierRoleId && (!sides.includes('supplier') || !roles.some((r) => r.id === supplierRoleId && r.side === 'supplier'))) throw new HttpError(400, 'Supplier roles are only for agencies marked “also a supplier”.');
+  if (!roleId && !supplierRoleId) throw new HttpError(400, 'Choose a role.');
+}
 
 /** Creates an invited portal user and returns the link to send them; they set their own password from it. */
 export async function inviteUser(contactId: string, data: z.infer<typeof inviteSchema>, origin: string, by: string) {
   const d = await db();
   const c = await d.collection('contacts').findOne({ _id: oid(contactId) });
   if (!c) throw new HttpError(404, 'Account not found.');
-  const side = c.type === 'supplier' ? 'supplier' : 'customer';
-  if (!(await getRoles()).some((r) => r.id === data.roleId && r.side === side)) throw new HttpError(400, side === 'supplier' ? 'Choose a supplier role.' : 'Choose a customer role.');
+  await checkRoles(c, data.roleId, data.supplierRoleId);
   if (await d.collection('portalUsers').findOne({ email: data.email })) throw new HttpError(409, 'A portal user with this email already exists.');
   const inv = newInvite();
   await d.collection('portalUsers').insertOne({ ...data, contactId, active: true, passwordHash: null, inviteHash: inv.hash, inviteExpires: inv.expires, createdAt: new Date(), createdBy: by });
@@ -287,6 +317,7 @@ export const userEditSchema = z.object({
   name: z.string().trim().min(1, 'Enter the person’s name.').max(100).optional(),
   email: z.string().trim().toLowerCase().email('Enter a valid email address.').optional(),
   roleId: z.string().optional(),
+  supplierRoleId: z.string().optional(),
   active: z.boolean().optional(),
   reset: z.boolean().optional(),
 });
@@ -298,17 +329,16 @@ export const userEditSchema = z.object({
 export async function editPortalUser(u: WithId<Document>, data: z.infer<typeof userEditSchema>, by: string) {
   const d = await db();
   const col = d.collection('portalUsers');
-  const c = await d.collection('contacts').findOne({ _id: oid(String(u.contactId)) }, { projection: { type: 1 } });
-  const side = c?.type === 'supplier' ? 'supplier' : 'customer';
-  if (data.roleId && !(await getRoles()).some((r) => r.id === data.roleId && r.side === side)) throw new HttpError(400, 'Choose a role.');
+  const c = await d.collection('contacts').findOne({ _id: oid(String(u.contactId)) }, { projection: { type: 1, alsoSupplier: 1 } });
+  if (data.roleId !== undefined || data.supplierRoleId !== undefined) await checkRoles(c ?? {}, data.roleId ?? String(u.roleId ?? ''), data.supplierRoleId ?? String(u.supplierRoleId ?? ''));
   if (data.email && data.email !== u.email && (await col.findOne({ email: data.email, _id: { $ne: u._id } })))
     throw new HttpError(409, 'Another portal user already uses this email.');
   const set: Record<string, unknown> = {};
-  for (const k of ['name', 'email', 'roleId', 'active'] as const) if (data[k] !== undefined && data[k] !== u[k]) set[k] = data[k];
+  for (const k of ['name', 'email', 'roleId', 'supplierRoleId', 'active'] as const) if (data[k] !== undefined && data[k] !== u[k]) set[k] = data[k];
   const notes: string[] = [];
   if (set.name) notes.push(`renamed to ${set.name}`);
   if (set.email) notes.push(`sign-in email changed to ${set.email}`);
-  if (set.roleId) notes.push('role changed');
+  if (set.roleId !== undefined || set.supplierRoleId !== undefined) notes.push('role changed');
   if (set.active === false) notes.push('deactivated');
   if (set.active === true) notes.push('activated');
   if (Object.keys(set).length) await col.updateOne({ _id: u._id }, { $set: set });
