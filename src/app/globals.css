@@ -601,3 +601,7 @@ table.kv{border-collapse:collapse;width:100%}table.kv th{text-align:left;font-we
 .readonly .paylist .btn.ghost,.readonly .credit .btn,.readonly .tray,.readonly .fu-act,.readonly .kcard[draggable] ~ *[data-drop]{display:none!important}
 .readonly .sheet input:not([type=search]):not([role=searchbox]):not(.sel),.readonly .sheet textarea,.readonly .sheet select{pointer-events:none;background:var(--sunk)}
 .readonly .kcard{cursor:default}
+.sideswitch{display:inline-flex;border:1px solid rgba(255,255,255,.35);border-radius:8px;overflow:hidden;margin-right:10px}
+.sideswitch button{background:transparent;border:0;color:inherit;padding:5px 12px;font:inherit;font-size:13.5px;cursor:pointer;opacity:.8}
+.sideswitch button.on{background:rgba(255,255,255,.18);opacity:1;font-weight:600}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}.grid2 fieldset{border:1px solid var(--line);border-radius:10px;padding:8px 12px;display:flex;flex-direction:column;gap:4px}@media (max-width:700px){.grid2{grid-template-columns:1fr}}

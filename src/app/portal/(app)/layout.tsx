@@ -27,7 +27,7 @@ export default async function PortalLayout({ children }: { children: React.React
   if (p.manageUsers === 'yes') links.push(['/portal/team', 'Team']);
   return (
     <ToastProvider>
-      <PortalBar logo={pa.showLogo && !!pb.logo} company={c.name || 'Portal'} account={ctx.contactName} user={ctx.name} links={links} />
+      <PortalBar logo={pa.showLogo && !!pb.logo} company={c.name || 'Portal'} account={ctx.contactName} user={ctx.name} links={links} sides={ctx.sides.length > 1 ? ctx.sides : undefined} side={ctx.side} />
       <main className="main">{children}</main>
     </ToastProvider>
   );
