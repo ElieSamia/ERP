@@ -1,3 +1,4 @@
+import { isSupplier } from '@/lib/constants';
 import { db } from '@/lib/db';
 import { handle, HttpError, oid, requireUser } from '@/lib/api';
 import { purchaseSchema } from '@/lib/schemas';
@@ -27,7 +28,7 @@ export async function PATCH(req: Request, { params }: Ctx) {
     const data = purchaseSchema.parse(await req.json());
     if (data.supplierId !== before.supplierId) {
       const s = await d.collection('contacts').findOne({ _id: oid(data.supplierId) });
-      if (!s || s.type !== 'supplier') throw new HttpError(400, 'Choose a supplier.');
+      if (!isSupplier(s)) throw new HttpError(400, 'Choose a supplier.');
     }
     await d.collection('purchases').updateOne({ _id: oid(id) }, { $set: { ...data, updatedAt: new Date(), updatedBy: user.name } });
     await logActivity('purchase', id, user.name, 'Order updated.');

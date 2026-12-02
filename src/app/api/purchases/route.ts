@@ -1,3 +1,4 @@
+import { isSupplier } from '@/lib/constants';
 import { db } from '@/lib/db';
 import { handle, HttpError, oid, requireUser } from '@/lib/api';
 import { purchaseSchema } from '@/lib/schemas';
@@ -18,7 +19,7 @@ export async function POST(req: Request) {
     const data = purchaseSchema.parse(await req.json());
     const d = await db();
     const s = await d.collection('contacts').findOne({ _id: oid(data.supplierId) });
-    if (!s || s.type !== 'supplier') throw new HttpError(400, 'Choose a supplier.');
+    if (!isSupplier(s)) throw new HttpError(400, 'Choose a supplier.');
     const ref = await newPurchaseRef();
     const r = await d.collection('purchases').insertOne({ ...data, ref, status: 'draft', payments: [], createdAt: new Date(), createdBy: user.name });
     await logActivity('purchase', String(r.insertedId), user.name, 'Request for quotation created.');
