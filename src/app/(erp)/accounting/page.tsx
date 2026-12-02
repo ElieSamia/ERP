@@ -142,6 +142,9 @@ export default async function AccountingPage({ searchParams }: { searchParams: S
     // Credit still owed back (credit notes not yet refunded or applied): easy to forget, so listed here too.
     const { listCredits } = await import('@/lib/credits');
     const owedBack = (await listCredits({ side: side === 'pay' ? 'supplier' : 'customer' })).filter((c) => c.available > 0.004);
+    const { bothSides } = await import('@/lib/recon');
+    const twoSided = (await Promise.all((await (await import('@/lib/db')).db().then((d) => d.collection('contacts').find({ type: 'agency', alsoSupplier: true }, { projection: { name: 1 } }).sort({ name: 1 }).toArray()))
+      .map(async (c) => ({ id: String(c._id), name: String(c.name), ...(await bothSides(String(c._id))) })))).filter((x) => x.theyOwe > 0.004 || x.weOwe > 0.004);
     const by = new Map<string, Record<string, number>>();
     for (const x of items) { const r = by.get(x.partnerId) ?? { nd: 0, a30: 0, a60: 0, a90: 0, a90p: 0, total: 0 }; r[x.bucket] = r2(r[x.bucket] + x.balance); r.total = r2(r.total + x.balance); by.set(x.partnerId, r); }
     const tot: Record<string, number> = { nd: 0, a30: 0, a60: 0, a90: 0, a90p: 0, total: 0 };
@@ -168,6 +171,14 @@ export default async function AccountingPage({ searchParams }: { searchParams: S
               </tbody></table></div></section>
           </>
         )}
+        {twoSided.length > 0 && <section className="sheet" style={{ marginTop: 16 }}>
+          <h2>Agencies on both sides</h2>
+          <p className="hint" style={{ marginTop: 0 }}>Agencies that buy from us and sell to us. Open one to reconcile its invoices against its bills.</p>
+          <div className="table-wrap"><table>
+            <thead><tr><th>Agency</th><th className="num">They owe us</th><th className="num">We owe them</th><th className="num">Net</th></tr></thead>
+            <tbody>{twoSided.map((x) => <tr key={x.id}><td><Link href={`/contacts/${x.id}`}><strong>{x.name}</strong></Link></td><td className="num">{fmt(x.theyOwe)}</td><td className="num">{fmt(x.weOwe)}</td><td className="num"><b>{x.net >= 0 ? `${fmt(x.net)} to us` : `${fmt(-x.net)} to them`}</b></td></tr>)}</tbody>
+          </table></div>
+        </section>}
         {owedBack.length > 0 && <section className="sheet" style={{ marginTop: 16 }}>
           <h2>{side === 'pay' ? 'Credit suppliers owe you' : 'Credit owed to customers'}</h2>
           <p className="hint" style={{ marginTop: 0 }}>{side === 'pay' ? 'Supplier credit notes not yet refunded to you or applied to another bill.' : 'Credit notes not yet refunded or applied to another invoice: money you owe back.'}</p>

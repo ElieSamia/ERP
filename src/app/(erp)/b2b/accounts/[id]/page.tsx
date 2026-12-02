@@ -16,7 +16,8 @@ export default async function AccountPage({ params }: { params: Promise<{ id: st
         <div className="cp-actions"><Link className="btn" href={`/contacts/${c.id}`}>Open contact</Link></div>
       </div>
       {c.portalAccess !== 'yes' && <p className="banner">Portal access is off for this account, so its users can’t sign in. Turn on Portal access on the contact.</p>}
-      <PortalUsersPanel contactId={c.id} contactName={c.name} initial={users} roles={roles.filter((r) => r.side === (c.type === 'supplier' ? 'supplier' : 'customer'))} />
+      <PortalUsersPanel contactId={c.id} contactName={c.name} initial={users} roles={roles.filter((r) => r.side === (c.type === 'supplier' ? 'supplier' : 'customer'))}
+        supplierRoles={c.type === 'agency' && c.alsoSupplier ? roles.filter((r) => r.side === 'supplier') : undefined} />
     </>
   );
 }

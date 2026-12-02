@@ -4,7 +4,7 @@ import { contactNames, getAccSettings, getChart, getMove, journals } from '@/lib
 import { getFinance } from '@/lib/finance';
 import { MoveForm } from '@/components/MoveForm';
 
-const SOURCE: Record<string, string> = { invoice: '/invoicing/', purchase: '/purchasing/', expense: '/expenses/' };
+const SOURCE: Record<string, string> = { contact: '/contacts/', invoice: '/invoicing/', purchase: '/purchasing/', expense: '/expenses/' };
 
 export default async function EntryPage({ params }: { params: Promise<{ id: string }> }) {
   if ((await getSession())?.role !== 'admin') return <div className="empty">Only administrators can open journal entries.</div>;
