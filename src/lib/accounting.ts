@@ -4,8 +4,7 @@ import { db } from './db';
 import { getFinance, nextNumber } from './finance';
 import {
   DEFAULT_ACC, DEFAULT_PAYMENT_LEDGER, docTotals, r2, todayISO, addDays, ageBucket,
-  type AccSettings, type AccType, type Finance, type LedgerAccount, type Move, type MoveLine,
-} from './constants';
+  type AccSettings, type AccType, type Finance, type LedgerAccount, type Move, type MoveLine, billDueDate } from './constants';
 
 /* ---------- Chart of accounts: a starter set on the 7 classes of the Lebanese chart ---------- */
 const CHART: [string, string, AccType][] = [
@@ -249,7 +248,7 @@ export async function outstanding(side: 'rec' | 'pay') {
   const fin = await getFinance();
   const pos = await d.collection('purchases').find({ status: 'billed' }).toArray();
   return pos.map((p) => {
-    const due = addDays(String(p.billDate || p.orderDate), fin.supplierTerms);
+    const due = billDueDate(p, fin.supplierTerms);
     return { partnerId: String(p.supplierId), doc: p.billRef ? `${p.ref}, bill ${p.billRef}` : String(p.ref), date: String(p.billDate || p.orderDate), due, total: docTotals(p.lines || []).total, balance: docTotals(p.lines || [], p.payments || []).balance, href: `/purchasing/${p._id}`, bucket: ageBucket(due, today) };
   }).filter((x) => x.balance > 0.004);
 }

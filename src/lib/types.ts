@@ -14,6 +14,8 @@ export type Contact = {
   waMarketing?: 'yes' | 'no';
   /** An agency that also sells to us: usable as a supplier, with both balances. */
   alsoSupplier?: boolean;
+  /** Days we have to pay this supplier's bills (empty: the default in Settings). */
+  paymentDays?: number | null;
   tags?: string[];
   portalAccess: 'yes' | 'no';
   notes: string;
@@ -125,7 +127,7 @@ export type CreditNote = {
 };
 export type Purchase = {
   id: string; ref: string; supplierId: string; supplierName?: string; bookingId?: string; bookingRef?: string; orderDate: string;
-  billRef: string; billDate: string; status: PurchaseStatus; lines: TaxLine[]; payments: Payment[]; notes: string; docs: BookingDoc[]; createdAt?: string;
+  billRef: string; billDate: string; /** When the bill is to be paid (from the supplier's terms, editable). */ dueDate?: string; status: PurchaseStatus; lines: TaxLine[]; payments: Payment[]; notes: string; docs: BookingDoc[]; createdAt?: string;
   /** From the supplier portal: their acknowledgement, the conversation, and a bill they uploaded for you to check. */
   supplierAck?: { ref: string; at: string; by: string };
   thread: ThreadMsg[];

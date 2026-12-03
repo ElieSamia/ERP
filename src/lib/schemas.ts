@@ -13,6 +13,7 @@ export const contactSchema = z.object({
   marketing: z.enum(['yes', 'no']).default('yes'),
   waMarketing: z.enum(['yes', 'no']).default('no'),
   alsoSupplier: z.boolean().default(false),
+  paymentDays: z.preprocess((v) => (v === '' || v === undefined ? null : v), z.coerce.number().int('Use whole days.').min(0, 'Use 0 or more days.').max(365, 'Up to 365 days.').nullable()).default(null),
   tags: z.array(z.string().trim().min(1).max(30)).max(20).default([]).transform((t) => [...new Set(t.map((x) => x.replace(/\s+/g, ' ')))]),
   portalAccess: z.enum(['yes', 'no']).default('no'),
   notes: text,

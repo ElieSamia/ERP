@@ -350,3 +350,7 @@ export const PRESETS: Record<string, { name: string; light: [string, string, str
 /** Who can be used as a supplier: suppliers, and agencies that also sell to the agency ("also a supplier"). */
 export const SUPPLIER_FILTER = { $or: [{ type: 'supplier' }, { type: 'agency', alsoSupplier: true }] };
 export const isSupplier = (c: Record<string, unknown> | null | undefined) => !!c && (c.type === 'supplier' || (c.type === 'agency' && c.alsoSupplier === true));
+
+/** A supplier bill's due date: stored on the bill, or its date plus the supplier's terms (else the default terms). */
+export const billDueDate = (p: Record<string, unknown>, defaultDays: number) =>
+  (p.dueDate as string) || addDays(String(p.billDate || p.orderDate), defaultDays);

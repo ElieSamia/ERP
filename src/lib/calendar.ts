@@ -1,6 +1,6 @@
 import { db } from './db';
 import { getFinance } from './finance';
-import { addDays, docTotals, money, todayISO } from './constants';
+import { addDays, docTotals, money, todayISO, billDueDate } from './constants';
 
 export type CalKind = 'trip' | 'service' | 'due' | 'bill' | 'lead' | 'followup' | 'quote' | 'reminder' | 'deadline' | 'passport';
 export type CalEvent = { id: string; date: string; time?: string; kind: CalKind; title: string; sub: string; href?: string; late?: boolean; done?: boolean; note?: string };
@@ -59,7 +59,7 @@ export async function calendarEvents(from: string, to: string): Promise<CalEvent
 
   const fin = await getFinance();
   for (const p of await d.collection('purchases').find({ status: 'billed' }).toArray()) {
-    const due = addDays(String(p.billDate || p.orderDate), fin.supplierTerms);
+    const due = billDueDate(p, fin.supplierTerms);
     if (!inRange(due)) continue;
     const bal = docTotals(p.lines || [], p.payments || []).balance;
     if (bal <= 0.004) continue;

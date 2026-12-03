@@ -174,7 +174,7 @@ export async function loadDoc(kind: DocKind, id: string, pid?: string, opts: { p
             meta={[['Date', fmtDate(r.date)], ['Amount reconciled', money(r.amount)]]} />
           <h3>Your invoices from us, settled</h3>
           <table><thead><tr><th>Invoice</th><th className="r">Amount settled</th></tr></thead>
-            <tbody>{r.invoices.map((x) => <tr key={x.docId}><td>{x.ref}</td><td className="r">{money(x.amount)}</td></tr>)}</tbody></table>
+            <tbody>{r.invoices.map((x) => <tr key={x.docId}><td>{x.ref}</td><td className="r">{money(x.amount)}{x.currency && x.amountCur !== undefined ? ` (${money(x.amountCur, x.currency)})` : ''}</td></tr>)}</tbody></table>
           <h3>Your bills to us, settled</h3>
           <table><thead><tr><th>Bill</th><th className="r">Amount settled</th></tr></thead>
             <tbody>{r.bills.map((x) => <tr key={x.docId}><td>{x.ref}</td><td className="r">{money(x.amount)}</td></tr>)}</tbody></table>
