@@ -38,7 +38,7 @@ export function BothSidesPanel({ contactId, name, suppliers, isAdmin, initial }:
       </div>
       {s.otherCurrency > 0 && <p className="hint">{s.otherCurrency} open invoice{s.otherCurrency === 1 ? ' is' : 's are'} in another currency and aren’t included here.</p>}
       <div className="grid2" style={{ marginTop: 10 }}>
-        <div><h3 className="sub3">Their open invoices</h3><ul className="hl">{s.invoices.map((x) => <li key={x.id}><Link href={`/invoicing/${x.id}`}><b>{x.ref}</b></Link><span>{fmtDate(x.date)}</span><span>{money(x.balance)}</span></li>)}{!s.invoices.length && <li className="muted">None</li>}</ul></div>
+        <div><h3 className="sub3">Their open invoices</h3><ul className="hl">{s.invoices.map((x) => <li key={x.id}><Link href={`/invoicing/${x.id}`}><b>{x.ref}</b></Link><span>{fmtDate(x.date)}</span><span>{money(x.balance)}{x.currency !== 'USD' && ` (${money(x.balanceCur, x.currency)} at ${x.rate.toLocaleString('en-US')})`}</span></li>)}{!s.invoices.length && <li className="muted">None</li>}</ul></div>
         <div><h3 className="sub3">Their open bills</h3><ul className="hl">{s.bills.map((x) => <li key={x.id}><Link href={`/purchasing/${x.id}`}><b>{x.ref}</b></Link><span>{fmtDate(x.date)}</span><span>{money(x.balance)}</span></li>)}{!s.bills.length && <li className="muted">None</li>}</ul></div>
       </div>
       {s.recons.length > 0 && <>
@@ -55,9 +55,9 @@ export function BothSidesPanel({ contactId, name, suppliers, isAdmin, initial }:
       </div>}
       {rec && (
         <Modal title={`Reconcile with ${name}`} onClose={() => setRec(null)}>
-          <p className="hint" style={{ marginTop: 0 }}>Tick the invoices and bills to settle against each other. The smaller total is matched, oldest first.</p>
+          <p className="hint" style={{ marginTop: 0 }}>Tick the invoices and bills to settle against each other. The smaller total is matched, oldest first. Amounts are in USD; invoices in another currency count at their own rate.</p>
           <div className="grid2">
-            <fieldset><legend>Their invoices ({money(selInv)})</legend>{s.invoices.map((x) => <label key={x.id} className="tgl"><input type="checkbox" checked={rec.inv.has(x.id)} onChange={() => setRec({ ...rec, inv: pick(rec.inv, x.id) })} /> {x.ref}, {money(x.balance)}</label>)}</fieldset>
+            <fieldset><legend>Their invoices ({money(selInv)})</legend>{s.invoices.map((x) => <label key={x.id} className="tgl"><input type="checkbox" checked={rec.inv.has(x.id)} onChange={() => setRec({ ...rec, inv: pick(rec.inv, x.id) })} /> {x.ref}, {money(x.balance)}{x.currency !== 'USD' && ` (${money(x.balanceCur, x.currency)})`}</label>)}</fieldset>
             <fieldset><legend>Their bills ({money(selBil)})</legend>{s.bills.map((x) => <label key={x.id} className="tgl"><input type="checkbox" checked={rec.bil.has(x.id)} onChange={() => setRec({ ...rec, bil: pick(rec.bil, x.id) })} /> {x.ref}, {money(x.balance)}</label>)}</fieldset>
           </div>
           <div className="grid" style={{ marginTop: 10 }}>
