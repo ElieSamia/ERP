@@ -18,6 +18,7 @@ export const SECTIONS: { key: string; label: string; settings: string[]; collect
   { key: 'portal', label: 'B2B portal settings and roles', settings: ['portal'], collections: ['portalRoles'] },
   { key: 'rates', label: 'Rates desk connections (Duffel and others)', settings: [], collections: ['connections'], note: 'Includes credentials, encrypted.' },
   { key: 'products', label: 'Products and pricing catalogue', settings: [], collections: ['products'] },
+  { key: 'visas', label: 'Visa setup: destinations, visa products, requirements, rules and country groups', settings: ['visa'], collections: ['visaDests', 'visaProducts', 'visaReqs', 'visaRules', 'countryGroups'] },
   { key: 'users', label: 'Staff users', settings: [], collections: ['users'], note: 'With their passwords and two-step sign-in. Existing users with the same email are updated, others kept.' },
 ];
 
