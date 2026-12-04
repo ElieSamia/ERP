@@ -20,6 +20,7 @@ export const MODULES = [
   { href: '/marketing', name: 'Marketing' },
   { href: '/whatsapp', name: 'WhatsApp' },
   { href: '/contacts', name: 'Contacts' },
+  { href: '/visas/setup', name: 'Visa setup' },
   { href: '/settings', name: 'Settings' },
 ];
 
@@ -28,6 +29,7 @@ export const GROUPS: { name: string; items: string[] }[] = [
   { name: 'Sales', items: ['/crm', '/bookings', '/rates', '/calendar', '/products'] },
   { name: 'Finance', items: ['/invoicing', '/purchasing', '/expenses', '/accounting'] },
   { name: 'Customers', items: ['/contacts', '/b2b', '/marketing', '/whatsapp'] },
+  { name: 'Visas', items: ['/visas/setup'] },
   { name: 'Reports', items: ['/reports'] },
   { name: 'Settings', items: ['/settings'] },
 ];
@@ -53,7 +55,7 @@ function Group({ g, cur }: { g: (typeof GROUPS)[number]; cur?: string }) {
 }
 
 /** Which app each menu entry belongs to, for hiding what a role can't open. */
-const AREA_OF: Record<string, string> = { '/crm': 'crm', '/bookings': 'bookings', '/rates': 'rates', '/calendar': 'calendar', '/products': 'products', '/contacts': 'contacts', '/invoicing': 'invoicing', '/purchasing': 'purchasing', '/expenses': 'expenses', '/accounting': 'accounting', '/reports': 'reports', '/marketing': 'marketing', '/whatsapp': 'whatsapp', '/b2b': 'portal' };
+const AREA_OF: Record<string, string> = { '/crm': 'crm', '/bookings': 'bookings', '/rates': 'rates', '/calendar': 'calendar', '/products': 'products', '/contacts': 'contacts', '/invoicing': 'invoicing', '/purchasing': 'purchasing', '/expenses': 'expenses', '/accounting': 'accounting', '/reports': 'reports', '/marketing': 'marketing', '/whatsapp': 'whatsapp', '/b2b': 'portal', '/visas/setup': 'visasetup' };
 
 export function TopBar({ company, userName, logo = false, allowed }: { company: string; userName: string; logo?: boolean; allowed?: string[] }) {
   const path = usePathname();
