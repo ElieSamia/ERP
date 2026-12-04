@@ -54,12 +54,13 @@ export function VisaDestination({ initial, groups, library, tab: tab0, readOnly,
 
       {tab === 'products' && (data.products.length === 0 ? <div className="empty">No visa products yet. Add one for each visa you process for {d.name}, e.g. “30-day tourist eVisa”.</div> : (
         <div className="table-wrap"><table>
-          <thead><tr><th>Visa product</th><th>Type</th><th>Entries · stay</th><th>Processing</th><th className="num">Price</th><th className="num">Requirements</th><th className="num">Conditions</th><th>Status</th></tr></thead>
+          <thead><tr><th>Visa product</th><th>Type</th><th>Entries · stay</th><th>Processing</th><th className="num">Price</th><th className="num">Requirements</th><th className="num">Conditions</th><th>Status</th>{!readOnly && <th />}</tr></thead>
           <tbody>{data.products.map((p) => (
             <tr key={p.id}><td><Link href={`/visas/setup/products/${p.id}`}><strong>{p.name}</strong></Link></td><td>{VISA_BADGE[p.type]}</td>
               <td>{p.entries}{p.stayDays ? ` · ${p.stayDays} days` : ''}</td><td>{p.procMax ? `${p.procMin}–${p.procMax} working days` : ''}{p.expressOn && <span className="muted"> · express {p.expressHours} h</span>}</td>
               <td className="num">${p.price}</td><td className="num">{p.reqs.length} <span className="muted">({p.reqs.filter((r) => r.required).length} required)</span></td><td className="num">{p.conditions.length || ''}</td>
-              <td>{p.active ? <span className="badge b-green">On</span> : <span className="badge">Off</span>}</td></tr>))}
+              <td>{p.active ? <span className="badge b-green">On</span> : <span className="badge">Off</span>}</td>
+              {!readOnly && <td className="num"><button className="btn" title="Copy this product, switched off until you check it" onClick={async () => { try { const r = await api<{ id: string }>(`/api/visa-setup/products/${p.id}/duplicate`, 'POST', {}); toast('Copied. The copy is switched off until you check it.'); router.push(`/visas/setup/products/${r.id}`); } catch (e) { fail(e); } }}>Clone</button></td>}</tr>))}
           </tbody></table></div>
       ))}
 

@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/client';
-import { COUNTRIES, countryName } from '@/lib/countries';
+import { COUNTRIES, REGION_COUNTRIES, countryName } from '@/lib/countries';
 import { EMPTY_REQ, PURPOSES, PROFILE_FIELDS, REGIONS, REQ_KINDS, RESULTS, VISA_BADGE, type Group, type LibraryReq, type ReqDef, type VisaProduct } from '@/lib/visa';
 import type { DestRow, Matrix, TestRow, VisaSettings } from '@/lib/visadb';
 import type { ImportSummary } from '@/lib/visaxlsx';
@@ -46,31 +46,61 @@ type Fail = (e: unknown) => void;
 
 function Destinations({ data, readOnly, onAdded, fail }: { data: SetupData; readOnly: boolean; onAdded: (id: string) => void; fail: Fail }) {
   const [adding, setAdding] = useState(false);
-  const [f, setF] = useState({ country: '', region: '' });
+  const [f, setF] = useState({ region: '', country: '' });
   const [q, setQ] = useState('');
-  const list = data.dests.filter((x) => !q || x.name.toLowerCase().includes(q.toLowerCase()) || x.region.toLowerCase().includes(q.toLowerCase()));
+  const [reg, setReg] = useState('');
+  const [clone, setClone] = useState<{ from: DestRow; region: string; country: string } | null>(null);
+  const taken = new Set(data.dests.map((x) => x.country));
+  const choices = f.region ? (REGION_COUNTRIES[f.region] ?? []).filter((c) => !taken.has(c)).map((c) => [c, countryName(c)] as [string, string]).sort((a, b) => a[1].localeCompare(b[1])) : [];
+  const match = (x: DestRow) => (!q || x.name.toLowerCase().includes(q.toLowerCase())) && (!reg || (x.region || 'No region') === reg);
+  const regions = [...REGIONS, 'No region'].filter((r) => data.dests.some((x) => (x.region || 'No region') === r));
+  const open = (region = reg) => { setF({ region: region && region !== 'No region' ? region : '', country: '' }); setAdding(true); };
   return (
     <>
-      <div className="cp-tools" style={{ marginBottom: 12 }}>
+      <div className="cp-tools" style={{ marginBottom: 12, flexWrap: 'wrap', gap: 8 }}>
+        <div className="chips" role="group" aria-label="Region">
+          <button className={`chip ${!reg ? 'on' : ''}`} onClick={() => setReg('')}>All regions ({data.dests.length})</button>
+          {regions.map((r) => <button key={r} className={`chip ${reg === r ? 'on' : ''}`} onClick={() => setReg(r)}>{r} ({data.dests.filter((x) => (x.region || 'No region') === r).length})</button>)}
+        </div>
         <input type="search" placeholder="Search destinations" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search destinations" />
-        {!readOnly && <button className="btn primary" style={{ marginLeft: 'auto' }} onClick={() => setAdding(true)}>Add destination</button>}
+        {!readOnly && <button className="btn primary" style={{ marginLeft: 'auto' }} onClick={() => open()}>Add destination</button>}
       </div>
-      {list.length === 0 ? <div className="empty">{q ? 'No destinations match.' : 'No destinations yet. Add the countries you process visas for, then their visa products and who can apply.'}</div> : (
+      {data.dests.length === 0 ? <div className="empty">No destinations yet. Choose Add destination: pick the region, then the country.</div> : !data.dests.some(match) ? <div className="empty">No destinations match.</div> : (
         <div className="table-wrap"><table>
-          <thead><tr><th>Destination</th><th>Region</th><th>Visa types offered</th><th className="num">Products</th><th className="num">Rules</th><th>Status</th></tr></thead>
-          <tbody>{list.map((x) => (
-            <tr key={x.id}><td><Link href={`/visas/setup/dests/${x.id}`}><strong>{x.name}</strong></Link></td><td>{x.region}</td>
-              <td>{x.types.map((t) => <span key={t} className="badge" style={{ marginRight: 4 }}>{VISA_BADGE[t] ?? t}</span>)}</td>
-              <td className="num">{x.products}</td><td className="num">{x.rules || <span className="badge b-amber" title="Without rules, no agency sees it">0</span>}</td>
-              <td>{x.active ? <span className="badge b-green">On</span> : <span className="badge">Off</span>}</td></tr>))}
-          </tbody></table></div>
+          <thead><tr><th>Destination</th><th>Visa types offered</th><th className="num">Products</th><th className="num">Rules</th><th>Status</th>{!readOnly && <th />}</tr></thead>
+          {regions.filter((r) => data.dests.some((x) => match(x) && (x.region || 'No region') === r)).map((r) => (
+            <tbody key={r}>
+              <tr className="grp-row"><th colSpan={readOnly ? 5 : 6}>{r}{!readOnly && r !== 'No region' && <button className="btn ghost" style={{ marginLeft: 8, padding: '2px 8px' }} onClick={() => open(r)}>+ Add in {r}</button>}</th></tr>
+              {data.dests.filter((x) => match(x) && (x.region || 'No region') === r).map((x) => (
+                <tr key={x.id}><td><Link href={`/visas/setup/dests/${x.id}`}><strong>{x.name}</strong></Link></td>
+                  <td>{x.types.map((t) => <span key={t} className="badge" style={{ marginRight: 4 }}>{VISA_BADGE[t] ?? t}</span>)}</td>
+                  <td className="num">{x.products}</td><td className="num">{x.rules || <span className="badge b-amber" title="Without rules, no agency sees it">0</span>}</td>
+                  <td>{x.active ? <span className="badge b-green">On</span> : <span className="badge">Off</span>}</td>
+                  {!readOnly && <td className="num"><button className="btn" title="Copy to another country with all products and rules" onClick={() => setClone({ from: x, region: x.region, country: '' })}>Clone</button></td>}</tr>))}
+            </tbody>))}
+        </table></div>
       )}
       <p className="hint">A destination appears in the portal only when it’s on, has an active visa product, and a rule in the Eligibility matrix offers it to the traveller’s passport and residence.</p>
+      {clone && (() => {
+        const opts = clone.region ? (REGION_COUNTRIES[clone.region] ?? []).filter((c) => !taken.has(c)).map((c) => [c, countryName(c)] as [string, string]).sort((a, b) => a[1].localeCompare(b[1])) : [];
+        return (
+          <Modal title={`Clone ${clone.from.name}`} onClose={() => setClone(null)}>
+            <div className="grid">
+              <SelectField id="cl-r" label="1. Region" value={clone.region} options={[['', 'Choose the region…'], ...REGIONS.map((r) => [r, r] as [string, string])]} onChange={(v) => setClone({ ...clone, region: v, country: '' })} />
+              <SelectField id="cl-c" label="2. New country" value={clone.country} disabled={!clone.region} options={[['', !clone.region ? 'Choose the region first' : opts.length ? 'Choose the country…' : 'All countries here are added'], ...opts]} onChange={(v) => setClone({ ...clone, country: v })} />
+            </div>
+            <p className="hint">Copies {clone.from.products} visa product{clone.from.products === 1 ? '' : 's'} (requirements, conditions, checklists) and {clone.from.rules} rule{clone.from.rules === 1 ? '' : 's'}. Adjust what differs afterwards.</p>
+            <div className="dlg-actions"><button className="btn" onClick={() => setClone(null)}>Cancel</button>
+              <button className="btn primary" disabled={!clone.country} onClick={async () => { try { const r = await api<{ id: string }>(`/api/visa-setup/dests/${clone.from.id}/duplicate`, 'POST', { country: clone.country }); onAdded(r.id); } catch (e) { fail(e); } }}>Clone</button></div>
+          </Modal>
+        );
+      })()}
       {adding && (
         <Modal title="Add destination" onClose={() => setAdding(false)}>
           <div className="grid">
-            <CountrySelect id="nd-c" label="Country" value={f.country} onChange={(v) => setF({ ...f, country: v })} />
-            <SelectField id="nd-r" label="Region" value={f.region} options={[['', 'Choose…'], ...REGIONS.map((r) => [r, r] as [string, string])]} onChange={(v) => setF({ ...f, region: v })} />
+            <SelectField id="nd-r" label="1. Region" value={f.region} options={[['', 'Choose the region…'], ...REGIONS.map((r) => [r, r] as [string, string])]} onChange={(v) => setF({ region: v, country: '' })} />
+            <SelectField id="nd-c" label="2. Country" value={f.country} disabled={!f.region}
+              options={[['', !f.region ? 'Choose the region first' : choices.length ? 'Choose the country…' : 'All countries here are added'], ...choices]} onChange={(v) => setF({ ...f, country: v })} />
           </div>
           <div className="dlg-actions"><button className="btn" onClick={() => setAdding(false)}>Cancel</button>
             <button className="btn primary" disabled={!f.country} onClick={async () => { try { const r = await api<{ id: string }>('/api/visa-setup/dests', 'POST', { ...f, active: true, notes: '' }); onAdded(r.id); } catch (e) { fail(e); } }}>Add</button></div>
