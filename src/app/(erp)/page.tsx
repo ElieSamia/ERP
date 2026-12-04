@@ -69,6 +69,7 @@ export default async function Home() {
         {show('/accounting') && <Link className="app" href="/accounting"><span className="ico"><Icon name="ledger" /></span><b>Accounting</b><span>Journal, reports and VAT</span></Link>}
         {show('/b2b') && <Link className="app" href="/b2b"><span className="ico"><Icon name="globe" /></span><b>B2B portal</b><span>{reqs} open request{reqs === 1 ? '' : 's'} from customers</span></Link>}
         {show('/products') && <Link className="app" href="/products"><span className="ico"><Icon name="tag" /></span><b>Products and pricing</b><span>{products} active product{products === 1 ? '' : 's'} in the catalogue</span></Link>}
+        {show('/visas/setup') && <Link className="app" href="/visas/setup"><span className="ico"><Icon name="passport" /></span><b>Visa setup</b><span>Destinations, visa products, requirements and who can apply</span></Link>}
         {show('/whatsapp') && <Link className="app" href="/whatsapp"><span className="ico"><Icon name="chat" /></span><b>WhatsApp</b><span>Conversations with customers and suppliers</span></Link>}
         {show('/marketing') && <Link className="app" href="/marketing"><span className="ico"><Icon name="megaphone" /></span><b>Marketing</b><span>Audiences and email campaigns</span></Link>}
         {show('/reports') && <Link className="app" href="/reports"><span className="ico"><Icon name="chart" /></span><b>Reports</b><span>Sales, margins, customers, destinations and pipeline</span></Link>}
