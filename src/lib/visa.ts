@@ -5,7 +5,7 @@
  * - Eligibility: which destinations and products a traveller's passport + residence can request (rules matrix).
  * - Form: which requirements a traveller sees, required or not, after the product's if → then conditions.
  */
-import { countryName } from './countries';
+import { countryName, REGION_NAMES } from './countries';
 
 export const VISA_TYPES = [
   ['sticker', 'Sticker visa'], ['evisa', 'eVisa'], ['evoa', 'eVOA'], ['voa', 'Visa on arrival'], ['security', 'Security approval'],
@@ -27,7 +27,7 @@ export const PROFILE_FIELDS = [
   ['nationality', 'Nationality'], ['passportNumber', 'Passport number'], ['passportExpiry', 'Passport expiry'], ['email', 'Email'], ['phone', 'Phone'],
 ] as const;
 export const SECTIONS = ['Personal details', 'Passport', 'Travel', 'Financial', 'Employment', 'Documents', 'Other'];
-export const REGIONS = ['Middle East', 'Europe', 'Asia', 'Africa', 'Americas', 'Oceania'];
+export const REGIONS = REGION_NAMES;
 export const FORMATS = ['pdf', 'jpg', 'png'];
 export const RESULTS = [['offered', 'Offered'], ['notNeeded', 'Visa not needed'], ['contact', 'Contact us'], ['notOffered', 'Not offered']] as const;
 export type RuleResult = (typeof RESULTS)[number][0];
@@ -216,10 +216,15 @@ export function evaluateForm(reqs: ProductReq[], conditions: Condition[], lib: M
   });
   const by = new Map(items.map((i) => [i.key, i]));
   const out: FormResult = { items, surcharge: 0, warnings: [], blocks: [] };
+  // A field hidden by default and brought in by a condition sits right after the field that condition checks.
+  const hiddenByDefault = new Set(reqs.filter((r) => r.hidden).map((r) => r.key));
+  const anchor = new Map<string, string>();
   for (const c of conditions) {
     if (!conditionMet(c, ctx, answers)) continue;
+    const from = c.when.find((w) => w.field.startsWith('req:'))?.field.slice(4);
     for (const t of c.then) {
       const it = by.get(t.target);
+      if (it && from && from !== t.target && by.has(from) && hiddenByDefault.has(t.target) && (t.action === 'show' || t.action === 'require') && !anchor.has(t.target)) anchor.set(t.target, from);
       if (t.action === 'require' && it) { it.required = true; it.visible = true; }
       else if (t.action === 'optional' && it) it.required = false;
       else if (t.action === 'hide' && it) it.visible = false;
@@ -228,6 +233,20 @@ export function evaluateForm(reqs: ProductReq[], conditions: Condition[], lib: M
       else if (t.action === 'warn' && t.value) out.warnings.push(t.value);
       else if (t.action === 'block') out.blocks.push(t.value || 'This traveller can’t apply for this visa.');
     }
+  }
+  if (anchor.size) {
+    const kids = new Map<string, FormItem[]>();
+    for (const i of items) { const a = anchor.get(i.key); if (a) kids.set(a, [...(kids.get(a) ?? []), i]); }
+    const ordered: FormItem[] = [], seen = new Set<string>();
+    const put = (i: FormItem, section: string | null) => {
+      if (seen.has(i.key)) return;
+      seen.add(i.key);
+      ordered.push(section ? { ...i, section } : i);
+      for (const k of kids.get(i.key) ?? []) put(k, section ?? i.section);
+    };
+    for (const i of items) if (!anchor.has(i.key)) put(i, null);
+    for (const i of items) if (!seen.has(i.key)) put(i, null); // loops of conditions: keep the rest in list order
+    out.items = ordered;
   }
   return out;
 }

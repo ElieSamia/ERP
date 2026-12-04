@@ -6,7 +6,7 @@ import { handle, HttpError, requireUser } from '@/lib/api';
 import { audit } from '@/lib/audit';
 import { logActivity } from '@/lib/activity';
 import { accessFor } from '@/lib/roles';
-import { countryName, isCountry } from '@/lib/countries';
+import { countryName, isCountry, regionOf } from '@/lib/countries';
 import { destSchema, groupSchema, productSchema, reqDefSchema, ruleSchema } from '@/lib/visaschemas';
 import {
   C, assertGroupUnused, assertReqUnused, buildMatrix, getDest, getProduct, listDests, listGroups, listLibrary, listProducts, listRules,
@@ -104,6 +104,7 @@ export async function visaPOST(req: Request, path: string[]) {
     }
     if (a === 'dests' && !id) {
       const x = destSchema.parse(body);
+      if (!x.region) x.region = regionOf(x.country);
       if (await d.collection(C.dests).countDocuments({ country: x.country }, { limit: 1 })) throw new HttpError(409, `${countryName(x.country)} is already a destination.`);
       const r = await d.collection(C.dests).insertOne({ ...x, name: countryName(x.country), createdAt: now(), createdBy: user.name });
       await audit({ kind: 'settings', action: 'Visa destination added', who: user.name, whoId: user.sub, detail: countryName(x.country) });
@@ -115,7 +116,7 @@ export async function visaPOST(req: Request, path: string[]) {
       if (await d.collection(C.dests).countDocuments({ country: to }, { limit: 1 })) throw new HttpError(409, `${countryName(to)} is already a destination.`);
       const src = await getDest(id);
       const { id: _x, ...rest } = src; void _x;
-      const nd = await d.collection(C.dests).insertOne({ ...rest, country: to, name: countryName(to), createdAt: now(), createdBy: user.name });
+      const nd = await d.collection(C.dests).insertOne({ ...rest, country: to, name: countryName(to), region: regionOf(to) || rest.region, createdAt: now(), createdBy: user.name });
       const newId = String(nd.insertedId), map = new Map<string, string>();
       for (const p of await listProducts(id)) {
         const { id: pid, ...pr } = p;

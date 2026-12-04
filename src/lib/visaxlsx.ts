@@ -2,7 +2,7 @@ import { ObjectId } from 'mongodb';
 import type { Worksheet } from 'exceljs';
 import { db } from './db';
 import { HttpError } from './api';
-import { countryName, isCountry } from './countries';
+import { countryName, isCountry, regionOf } from './countries';
 import { C, ensureVisaSeed, listDests, listGroups, listLibrary, listProducts, listRules } from './visadb';
 import { reqDefSchema, ruleSchema, productSchema, destSchema, groupSchema } from './visaschemas';
 import { EMPTY_REQ, PURPOSES, REQ_KINDS, RESULTS, RULE_CONDS, VISA_TYPES, uid, type Group, type ProductReq } from './visa';
@@ -140,7 +140,7 @@ export async function importCatalogue(buf: Buffer, by: string): Promise<ImportSu
   for (const r of rowsOf(wb.getWorksheet('Destinations'))) {
     try {
       const x = destSchema.parse({ country: r.get('country code'), region: r.get('region'), active: r.get('active') ? yes(r.get('active')) : true, noRule: r.get('no rule') === 'contact' ? 'contact' : 'hide', notes: r.get('notes') });
-      await d.collection(C.dests).updateOne({ country: x.country }, { $set: { ...x, name: countryName(x.country) }, $setOnInsert: { createdAt: now } }, { upsert: true });
+      await d.collection(C.dests).updateOne({ country: x.country }, { $set: { ...x, region: x.region || regionOf(x.country), name: countryName(x.country) }, $setOnInsert: { createdAt: now } }, { upsert: true });
       sum.destinations++;
     } catch (e) { bad('Destinations', r.n, zmsg(e)); }
   }
