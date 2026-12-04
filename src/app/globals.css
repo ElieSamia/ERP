@@ -631,3 +631,4 @@ table.kv{border-collapse:collapse;width:100%}table.kv th{text-align:left;font-we
 .vprev .req-star{color:var(--red)}
 .vwarn{background:var(--amber-soft);color:var(--amber);border-radius:8px;padding:8px 12px;margin:8px 0}
 .vblock{background:var(--red-soft);color:var(--red);border-radius:8px;padding:8px 12px;margin:8px 0;font-weight:600}
+.grp-row th{background:var(--sunk);text-align:left;font-size:12.5px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);padding-top:10px}
