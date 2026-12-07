@@ -18,7 +18,7 @@ type Draft = Omit<VisaProduct, 'id'>;
 const TABS = [['details', 'Details'], ['reqs', 'Requirements'], ['conds', 'Conditions'], ['check', 'Our checklist'], ['preview', 'Preview']] as const;
 const blank = (destId: string): Draft => ({
   destId, name: '', type: 'evisa', purposes: ['tourism'], entries: 'single', validityDays: 0, stayDays: 0, procMin: 0, procMax: 0, expressOn: false, expressHours: 0, expressFee: 0,
-  price: 0, childPrice: null, childAge: 12, cost: 0, supplierId: '', passportMonths: 6, blankPages: 2, appointment: false, appointmentPlace: '', minLeadDays: 0, closures: [],
+  price: 0, childPrice: null, childAge: 12, priceB2C: null, childPriceB2C: null, cost: 0, supplierId: '', passportMonths: 6, blankPages: 2, appointment: false, appointmentPlace: '', minLeadDays: 0, closures: [],
   agencies: { mode: 'all', ids: [] }, instructions: '', active: true, reqs: [], conditions: [], checklist: [],
 });
 const strip = (p: VisaProduct): Draft => { const { id: _i, ...rest } = p; void _i; return JSON.parse(JSON.stringify(rest)); };
@@ -91,8 +91,10 @@ export function VisaProductForm({ initial, dest, library: lib0, suppliers, agenc
             <section className="sheet"><h2>Processing and price</h2><div className="grid">
               <NumberField id="v-p1" label="Processing from (working days)" value={f.procMin} disabled={lock} onChange={(v) => set('procMin', v)} />
               <NumberField id="v-p2" label="Processing to (working days)" value={f.procMax} disabled={lock} onChange={(v) => set('procMax', v)} />
-              <NumberField id="v-pr" label="Price per traveller to agencies (USD)" step="0.01" value={f.price} disabled={lock} onChange={(v) => set('price', v)} />
+              <NumberField id="v-pr" label="Price per traveller to agencies and corporate (USD)" step="0.01" value={f.price} disabled={lock} onChange={(v) => set('price', v)} />
               <TextField id="v-cp" label="Child price (USD, blank = same)" value={f.childPrice == null ? '' : String(f.childPrice)} disabled={lock} onChange={(v) => set('childPrice', v.trim() === '' ? null : Number(v) || 0)} />
+              <TextField id="v-pb" label="Price to individual customers (USD, blank = agency price)" value={f.priceB2C == null ? '' : String(f.priceB2C)} disabled={lock} onChange={(v) => set('priceB2C', v.trim() === '' ? null : Number(v) || 0)} />
+              <TextField id="v-cb" label="Child price to individuals (blank = same)" value={f.childPriceB2C == null ? '' : String(f.childPriceB2C)} disabled={lock} onChange={(v) => set('childPriceB2C', v.trim() === '' ? null : Number(v) || 0)} />
               <NumberField id="v-ca" label="Child means under (age)" value={f.childAge} disabled={lock} onChange={(v) => set('childAge', v)} />
               {costs && <NumberField id="v-co" label="Our cost per traveller (embassy fee + supplier)" step="0.01" value={f.cost} disabled={lock} onChange={(v) => set('cost', v)} />}
               {costs && <SelectField id="v-su" label="Supplier (optional)" value={f.supplierId} disabled={lock} options={[['', 'None'], ...suppliers.map((s) => [s.id, s.name] as [string, string])]} onChange={(v) => set('supplierId', v)} />}

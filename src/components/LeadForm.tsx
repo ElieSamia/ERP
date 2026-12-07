@@ -68,6 +68,8 @@ export function LeadForm({ initial }: { initial?: Lead }) {
           <button className="btn primary" onClick={save} disabled={busy || (!!initial && !dirty)}>{busy ? 'Saving…' : 'Save'}</button>
           {initial ? (dirty && <button className="btn" onClick={() => setL(saved)}>Discard</button>) : <Link className="btn" href="/crm">Cancel</Link>}
           {initial && initial.bookingId && <Link className="btn" href={`/bookings/${initial.bookingId}`}>Open booking {initial.bookingRef}</Link>}
+          {initial?.visaRequestId && <Link className="btn" href={`/visas/requests/${initial.visaRequestId}`}>Open visa request {initial.visaRef}</Link>}
+          {initial && !initial.visaRequestId && !initial.requestId && saved.stage !== 'lost' && saved.stage !== 'won' && <Link className="btn" href={`/visas/requests/new?lead=${initial.id}`}>Start visa request</Link>}
           {initial && !initial.bookingId && saved.stage !== 'lost' && <button className="btn" onClick={convert}>Convert to booking</button>}
           {initial && saved.stage !== 'lost' && saved.stage !== 'won' && <button className="btn" onClick={() => setStage('lost')}>Mark as lost</button>}
           {initial && <button className="btn ghost" onClick={remove}>Delete</button>}
@@ -85,11 +87,12 @@ export function LeadForm({ initial }: { initial?: Lead }) {
       <div className="recpage">
         <div className="recmain">
           {initial?.requestId && <p className="banner">From the B2B portal. Moving this opportunity also updates the customer’s request: Qualified starts the review, Won creates the booking and Lost declines it. Send quotes from the <Link className="link" href={`/b2b/requests/${initial.requestId}`}>portal request</Link>.</p>}
+          {initial?.visaRequestId && <p className="banner">Follows visa request <Link className="link" href={`/visas/requests/${initial.visaRequestId}`}>{initial.visaRef}</Link>: its total, travellers and travel date update here, its messages appear in the activity, and a cancelled request marks an opportunity it created as lost.</p>}
           {initial?.enquiry && <EnquiryPanel e={initial.enquiry} />}
           <section className="sheet">
             <div className="grid">
               <TextField id="f-title" label="Opportunity" wide value={l.title} onChange={(v) => set('title', v)} />
-              <CustomerPicker value={l.contactId} name={l.contactName || ''} onChange={(id, name) => setL({ ...l, contactId: id, contactName: name })} disabled={!!initial?.requestId} />
+              <CustomerPicker value={l.contactId} name={l.contactName || ''} onChange={(id, name) => setL({ ...l, contactId: id, contactName: name })} disabled={!!initial?.requestId || !!initial?.visaRequestId} />
               {!initial && <SelectField id="f-stage" label="Stage" value={l.stage} options={LEAD_STAGES} onChange={(v) => set('stage', v as Draft['stage'])} />}
               <TextField id="f-dest" label="Destination" value={l.destination} onChange={(v) => set('destination', v)} />
               <TextField id="f-date" label="Travel date" type="date" value={l.travelDate} onChange={(v) => set('travelDate', v)} />
