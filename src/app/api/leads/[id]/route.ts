@@ -35,6 +35,7 @@ export async function PATCH(req: Request, { params }: Ctx) {
       await requestFromStage(id, String(before.requestId), data.stage, user.name);
       delete data.stage;
     }
+    if (before.visaRequestId && data.contactId && data.contactId !== before.contactId) throw new HttpError(409, 'This opportunity follows a visa request: its customer comes from the request and can’t change.');
     if (before.requestId && data.contactId && data.contactId !== before.contactId) throw new HttpError(409, 'The customer of a portal opportunity comes from the request and can’t change.');
     await d.collection('leads').updateOne({ _id: oid(id) }, { $set: { ...data, updatedAt: new Date(), updatedBy: user.name } });
     if (data.stage && data.stage !== before.stage) await logActivity('lead', id, user.name, `Stage changed to ${label(LEAD_STAGES, data.stage)}.`);
