@@ -1,8 +1,9 @@
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
+import { portalVisaList } from '@/lib/visareq';
 import { getPortalCtx, getPortalSettings, supplierOrders, visibleBookings, visibleRequests, type PortalCtx } from '@/lib/portal';
 import { listInvoices } from '@/lib/finance';
-import { OPEN_REQ, ORDER_LABEL, docTotals, fmtDate, money, todayISO, travelDates } from '@/lib/constants';
+import { OPEN_REQ, ORDER_LABEL, docTotals, fmtDate, money, todayISO, travelDates, visaPerms } from '@/lib/constants';
 
 export default async function PortalHome() {
   const ctx = await getPortalCtx();
@@ -16,10 +17,12 @@ export default async function PortalHome() {
   const late = mine.filter((i) => i.dueDate < today);
   const quotes = reqs.filter((r) => r.status === 'quoted' && p.acceptQuotes === 'yes');
   const approvals = reqs.filter((r) => r.status === 'approval' && p.approveQuotes === 'yes');
+  const visaWaiting = visaPerms(p).approve === 'yes' ? (await portalVisaList({ userId: ctx.userId, name: ctx.name, contactId: ctx.contactId, contactName: ctx.contactName, perms: p })).filter((v) => v.status === 'approval') : [];
   const replies = reqs.filter((r) => OPEN_REQ.includes(r.status) && r.messages.at(-1)?.side === 'staff');
   const start = (b: (typeof bks)[number]) => b.departDate || b.lines.map((l) => l.date).filter(Boolean).sort()[0] || '';
   const upcoming = bks.filter((b) => b.status !== 'cancelled' && start(b) >= today).sort((a, b) => start(a).localeCompare(start(b)));
   const att = [
+    ...visaWaiting.map((v) => ({ href: `/portal/visas/${v.id}`, t: `Visa approval needed: ${v.productName}`, s: `${v.ref}, prepared by ${v.createdBy}` })),
     ...approvals.map((r) => ({ href: `/portal/requests/${r.id}`, t: `Approval needed: ${r.title}`, s: `${r.ref}, accepted by ${r.approvalBy ?? 'a colleague'}` })),
     ...quotes.map((r) => ({ href: `/portal/requests/${r.id}`, t: `Quote ready: ${r.title}`, s: `${r.ref}, valid until ${fmtDate(r.quote?.validUntil)}` })),
     ...replies.map((r) => ({ href: `/portal/requests/${r.id}`, t: `New message on ${r.ref}`, s: r.title })),

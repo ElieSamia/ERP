@@ -632,3 +632,14 @@ table.kv{border-collapse:collapse;width:100%}table.kv th{text-align:left;font-we
 .vwarn{background:var(--amber-soft);color:var(--amber);border-radius:8px;padding:8px 12px;margin:8px 0}
 .vblock{background:var(--red-soft);color:var(--red);border-radius:8px;padding:8px 12px;margin:8px 0;font-weight:600}
 .grp-row th{background:var(--sunk);text-align:left;font-size:12.5px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);padding-top:10px}
+/* Visa requests (11.1) */
+h3.vsec{font-size:12.5px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);margin:16px 0 6px}
+.vproblems{margin:0;padding-left:18px;font-size:13.5px;color:var(--red)}
+.vproblems li{margin-bottom:4px}
+table.mini{width:100%;border-collapse:collapse;font-size:14px}table.mini td,table.mini th{padding:4px 0;border-bottom:1px solid var(--line);text-align:left}table.mini .num{text-align:right}
+.req-star{color:var(--red)}
+.vfilters{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;margin-bottom:16px}.vfilters .fld{flex:1 1 150px;margin:0}
+.vdash{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px}
+a.kpi{color:inherit;text-decoration:none}a.kpi:hover{border-color:var(--accent)}
+.nowrap{white-space:nowrap}
+.vfilters .fld.grow{flex:2 1 240px}.vfilters input{height:auto}

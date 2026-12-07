@@ -3,6 +3,8 @@ import { db } from '@/lib/db';
 import { redirect } from 'next/navigation';
 import { getPortalCtx, getRoles, listPortalUsers } from '@/lib/portal';
 import { PortalUsersPanel } from '@/components/PortalAdmin';
+import { VisaApprovalSetting } from '@/components/VisaApprovalSetting';
+import { getApproval } from '@/lib/visareq';
 
 export default async function PortalTeam() {
   const ctx = await getPortalCtx();
@@ -16,6 +18,7 @@ export default async function PortalTeam() {
     <>
       <div className="cp"><div className="crumbs"><h1 style={{ fontSize: 'inherit' }}>Team</h1></div></div>
       <PortalUsersPanel contactId={ctx.contactId} contactName={ctx.contactName} initial={users} roles={roles} endpoint="/api/portal/team" selfId={ctx.userId} supplierRoles={supplierRoles} />
+      {ctx.side === 'customer' && <VisaApprovalSetting endpoint="/api/portal/visas/approval" initial={await getApproval(ctx.contactId)} who="portal" canEdit />}
       <section className="sheet" style={{ marginTop: 16 }}>
         <h2>What each role can do</h2>
         <div className="table-wrap"><table>

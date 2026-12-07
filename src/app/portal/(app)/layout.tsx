@@ -1,6 +1,7 @@
 import { getAppearance, getBranding } from '@/lib/branding';
 import { redirect } from 'next/navigation';
 import { getPortalCtx } from '@/lib/portal';
+import { visaPerms } from '@/lib/constants';
 import { getCompany } from '@/lib/queries';
 import { PortalBar } from '@/components/PortalBar';
 import { ToastProvider } from '@/components/Toast';
@@ -20,6 +21,7 @@ export default async function PortalLayout({ children }: { children: React.React
     if (p.payments === 'yes') links.push(['/portal/payments', 'Payments']);
   } else {
     if (p.requests !== 'none') links.push(['/portal/requests', 'Requests']);
+    if (visaPerms(p).visas !== 'none') links.push(['/portal/visas', 'Visas']);
     if (p.bookings !== 'none') links.push(['/portal/bookings', 'Bookings']);
     if (p.invoices === 'yes') links.push(['/portal/invoices', 'Invoices']);
   }
