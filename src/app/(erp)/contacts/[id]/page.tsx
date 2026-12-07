@@ -5,6 +5,11 @@ import { BothSidesPanel } from '@/components/BothSidesPanel';
 import { db } from '@/lib/db';
 import { getSession } from '@/lib/auth';
 import { bothSides } from '@/lib/recon';
+import { VisaApprovalSetting } from '@/components/VisaApprovalSetting';
+import { getApproval, VR, toVR } from '@/lib/visareq';
+import { VisaRequestList } from '@/components/VisaRequestList';
+import Link from 'next/link';
+import { accessFor, can } from '@/lib/roles';
 
 export default async function ContactPage({ params }: { params: Promise<{ id: string }> }) {
   const c = await getContact((await params).id);
@@ -18,6 +23,18 @@ export default async function ContactPage({ params }: { params: Promise<{ id: st
   return (
     <>
       <ContactForm key={c.id} initial={c} portalUsers={portalUsers} />
+      {(c.type === 'agency' || c.type === 'corporate') && c.portalAccess === 'yes' && me && <VisaApprovalSetting endpoint={`/api/visas/approval/${c.id}`} initial={await getApproval(c.id)} who="staff" canEdit={can(await accessFor(me.sub, me.role), 'visas', 'edit')} />}
+      {c.type !== 'supplier' && me && can(await accessFor(me.sub, me.role), 'visas', 'view') && await (async () => {
+        const rows = (await d.collection(VR).find({ contactId: c.id }).sort({ createdAt: -1 }).limit(10).toArray()).map(toVR);
+        return (
+          <section className="sheet" style={{ marginTop: 16 }}>
+            <div style={{ display: 'flex', alignItems: 'center' }}><h2 style={{ margin: 0 }}>Visa requests</h2>
+              {can(await accessFor(me.sub, me.role), 'visas', 'edit') && <Link className="btn" style={{ marginLeft: 'auto' }} href={`/visas/requests/new?contact=${c.id}`}>New visa request</Link>}</div>
+            <div style={{ marginTop: 10 }}><VisaRequestList rows={rows} href="/visas/requests" showAgency={false} filters={[]} active="" empty="No visa requests yet." /></div>
+            {rows.length === 10 && <Link className="link" href={`/visas?client=${c.id}`}>See all</Link>}
+          </section>
+        );
+      })()}
       {both && <BothSidesPanel contactId={c.id} name={c.name} suppliers={suppliers} isAdmin={me?.role === 'admin'} initial={await bothSides(c.id)} />}
     </>
   );
