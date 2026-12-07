@@ -63,10 +63,10 @@ export async function exportCatalogue(): Promise<Buffer> {
   sheet('Destinations', [['Country code', 12], ['Country', 24], ['Region', 14], ['Active', 8], ['No rule', 10], ['Notes', 60]])
     .addRows(dests.map((x) => [x.country, x.name, x.region, x.active ? 'yes' : 'no', x.noRule, x.notes]));
   sheet('Products', [['Destination', 11], ['Name', 34], ['Type', 16], ['Purposes', 24], ['Entries', 14], ['Validity days', 12], ['Stay days', 10], ['Processing min', 13],
-    ['Processing max', 13], ['Express hours', 12], ['Express fee', 11], ['Price', 10], ['Child price', 10], ['Cost', 10], ['Passport months', 13], ['Blank pages', 11],
+    ['Processing max', 13], ['Express hours', 12], ['Express fee', 11], ['Price', 10], ['Child price', 10], ['Price for individuals', 12], ['Child price for individuals', 14], ['Cost', 10], ['Passport months', 13], ['Blank pages', 11],
     ['Appointment', 11], ['Min days before travel', 18], ['Active', 8], ['Requirements (* = required)', 70], ['Instructions', 60]])
     .addRows(products.map((p) => [destCode.get(p.destId) ?? '', p.name, label(VISA_TYPES, p.type), p.purposes.map((x) => label(PURPOSES, x)).join(', '), p.entries, p.validityDays, p.stayDays,
-      p.procMin, p.procMax, p.expressOn ? p.expressHours : '', p.expressOn ? p.expressFee : '', p.price, p.childPrice ?? '', p.cost, p.passportMonths, p.blankPages,
+      p.procMin, p.procMax, p.expressOn ? p.expressHours : '', p.expressOn ? p.expressFee : '', p.price, p.childPrice ?? '', p.priceB2C ?? '', p.childPriceB2C ?? '', p.cost, p.passportMonths, p.blankPages,
       p.appointment ? 'yes' : 'no', p.minLeadDays, p.active ? 'yes' : 'no',
       p.reqs.map((r) => `${r.reqId ? libName.get(r.reqId) ?? '' : r.own?.name ?? ''}${r.required ? '*' : ''}`).filter((x) => x && x !== '*').join('; '), p.instructions]));
   const prodName = new Map(products.map((p) => [p.id, p.name]));
@@ -181,7 +181,8 @@ export async function importCatalogue(buf: Buffer, by: string): Promise<ImportSu
         purposes: r.get('purposes').split(/[,;]/).map((x) => keyOf(PURPOSES, x)).filter(Boolean),
         entries: (r.get('entries') || 'single').toLowerCase(), validityDays: num('validity'), stayDays: num('stay'), procMin: num('processing min'), procMax: num('processing max'),
         expressOn: r.get('express hours') !== '', expressHours: num('express hours'), expressFee: num('express fee'), price: num('price'),
-        childPrice: r.get('child price') === '' ? null : Number(r.get('child price')), cost: num('cost', Number(ex?.cost ?? 0)),
+        childPrice: r.get('child price') === '' ? null : Number(r.get('child price')),
+        priceB2C: r.get('price for individuals') === '' ? null : Number(r.get('price for individuals')), childPriceB2C: r.get('child price for individuals') === '' ? null : Number(r.get('child price for individuals')), cost: num('cost', Number(ex?.cost ?? 0)),
         passportMonths: num('passport months', 6), blankPages: num('blank pages', 2), appointment: yes(r.get('appointment')), minLeadDays: num('min days'),
         active: r.get('active') ? yes(r.get('active')) : true, instructions: r.get('instructions') || (ex?.instructions ?? ''), reqs,
       });

@@ -41,6 +41,8 @@ export type Lead = {
   followUpDate?: string; followUpNote?: string;
   /** OPP-0042, on opportunities created from version 10.4 on. */
   ref?: string;
+  /** A visa request this opportunity follows (11.1.1). */
+  visaRequestId?: string; visaRef?: string;
   /** Where it came from: Website, a partner, WhatsApp, or empty when typed in. */
   source?: string;
   enquiry?: {

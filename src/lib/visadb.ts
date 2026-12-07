@@ -109,7 +109,7 @@ export async function getDest(id: string): Promise<Destination> {
   if (!x) throw new HttpError(404, 'Destination not found.');
   return { ...out<Destination>(x), noRule: (x.noRule as Destination['noRule']) ?? 'hide' };
 }
-const productDefaults = { purposes: [], closures: [], agencies: { mode: 'all', ids: [] }, reqs: [], conditions: [], checklist: [], childPrice: null, childAge: 12, minLeadDays: 0 };
+const productDefaults = { purposes: [], closures: [], agencies: { mode: 'all', ids: [] }, reqs: [], conditions: [], checklist: [], childPrice: null, childAge: 12, minLeadDays: 0, priceB2C: null, childPriceB2C: null };
 export async function listProducts(destId?: string): Promise<VisaProduct[]> {
   return (await (await db()).collection(C.products).find(destId ? { destId } : {}).sort({ name: 1 }).toArray()).map((p) => ({ ...productDefaults, ...out<VisaProduct>(p) }));
 }

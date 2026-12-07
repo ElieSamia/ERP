@@ -56,7 +56,7 @@ export const productSchema = z.object({
   procMin: z.coerce.number().int().min(0).max(365).default(0),
   procMax: z.coerce.number().int().min(0).max(365).default(0),
   expressOn: z.boolean().default(false), expressHours: z.coerce.number().int().min(0).max(720).default(0), expressFee: z.coerce.number().min(0).default(0),
-  price: z.coerce.number().min(0).default(0), childPrice: nn, childAge: z.coerce.number().int().min(0).max(25).default(12),
+  price: z.coerce.number().min(0).default(0), childPrice: nn, priceB2C: nn, childPriceB2C: nn, childAge: z.coerce.number().int().min(0).max(25).default(12),
   cost: z.coerce.number().min(0).default(0), supplierId: txt(40),
   passportMonths: z.coerce.number().int().min(0).max(24).default(6), blankPages: z.coerce.number().int().min(0).max(10).default(2),
   appointment: z.boolean().default(false), appointmentPlace: txt(300),

@@ -229,7 +229,11 @@ export type Perms = {
   bookings: 'none' | 'travelling' | 'view'; prices: 'yes' | 'no'; documents: 'none' | 'view' | 'upload'; invoices: 'yes' | 'no'; statement: 'yes' | 'no'; manageUsers: 'yes' | 'no';
   /** Supplier side only: purchase orders, bill uploads and payment vouchers. Missing means no access. */
   orders?: 'none' | 'view' | 'respond'; bills?: 'none' | 'upload'; payments?: 'yes' | 'no';
+  /** Customer side: visa requests, and approving colleagues' visa requests when the account requires it. Missing: taken from requests / approveQuotes. */
+  visas?: 'none' | 'view' | 'create'; approveVisas?: 'yes' | 'no';
 };
+/** Visa access for a role, filling in roles saved before visa requests existed. */
+export const visaPerms = (p: Perms) => ({ visas: p.visas ?? p.requests, approve: p.approveVisas ?? p.approveQuotes });
 export type PortalSide = 'customer' | 'supplier';
 export type PortalRole = { id: string; name: string; desc: string; builtin: boolean; side: PortalSide; perms: Perms };
 const YN = [['yes', 'Yes'], ['no', 'No']] as const;
@@ -245,18 +249,20 @@ export const PERM_DEFS: [keyof Perms, string, readonly (readonly [string, string
   ['invoices', 'Invoices and receipts', YN],
   ['statement', 'Statement of account', YN],
   ['manageUsers', 'Manage their colleagues', YN],
+  ['visas', 'Visa requests', [['none', 'No access'], ['view', 'View only'], ['create', 'Create and follow up']]],
+  ['approveVisas', 'Approve colleagues’ visa requests (when the account requires approval)', YN],
 ];
 export const BUILTIN_ROLES: PortalRole[] = [
   { id: 'admin', name: 'Account admin', builtin: true, side: 'customer', desc: 'Owner or manager. Sees and does everything for the account, approves quotes and manages colleagues.',
-    perms: { requests: 'create', scope: 'account', acceptQuotes: 'yes', approvalLimit: 0, approveQuotes: 'yes', bookings: 'view', prices: 'yes', documents: 'upload', invoices: 'yes', statement: 'yes', manageUsers: 'yes' } },
+    perms: { requests: 'create', scope: 'account', acceptQuotes: 'yes', approvalLimit: 0, approveQuotes: 'yes', bookings: 'view', prices: 'yes', documents: 'upload', invoices: 'yes', statement: 'yes', manageUsers: 'yes', visas: 'create', approveVisas: 'yes' } },
   { id: 'booker', name: 'Booker', builtin: true, side: 'customer', desc: 'Sales staff. Sends requests and follows them up. Quotes above $2,000 need approval.',
-    perms: { requests: 'create', scope: 'account', acceptQuotes: 'yes', approvalLimit: 2000, approveQuotes: 'no', bookings: 'view', prices: 'yes', documents: 'upload', invoices: 'no', statement: 'no', manageUsers: 'no' } },
+    perms: { requests: 'create', scope: 'account', acceptQuotes: 'yes', approvalLimit: 2000, approveQuotes: 'no', bookings: 'view', prices: 'yes', documents: 'upload', invoices: 'no', statement: 'no', manageUsers: 'no', visas: 'create', approveVisas: 'no' } },
   { id: 'finance', name: 'Finance', builtin: true, side: 'customer', desc: 'Accountant. Invoices, receipts and the statement only.',
-    perms: { requests: 'none', scope: 'account', acceptQuotes: 'no', approvalLimit: 0, approveQuotes: 'no', bookings: 'none', prices: 'yes', documents: 'none', invoices: 'yes', statement: 'yes', manageUsers: 'no' } },
+    perms: { requests: 'none', scope: 'account', acceptQuotes: 'no', approvalLimit: 0, approveQuotes: 'no', bookings: 'none', prices: 'yes', documents: 'none', invoices: 'yes', statement: 'yes', manageUsers: 'no', visas: 'none', approveVisas: 'no' } },
   { id: 'viewer', name: 'Viewer', builtin: true, side: 'customer', desc: 'Operations staff or coordinators. Follows requests and bookings and downloads documents, without prices.',
-    perms: { requests: 'view', scope: 'account', acceptQuotes: 'no', approvalLimit: 0, approveQuotes: 'no', bookings: 'view', prices: 'no', documents: 'view', invoices: 'no', statement: 'no', manageUsers: 'no' } },
+    perms: { requests: 'view', scope: 'account', acceptQuotes: 'no', approvalLimit: 0, approveQuotes: 'no', bookings: 'view', prices: 'no', documents: 'view', invoices: 'no', statement: 'no', manageUsers: 'no', visas: 'view', approveVisas: 'no' } },
   { id: 'traveller', name: 'Traveller', builtin: true, side: 'customer', desc: 'An employee of a corporate client. Only their own trips and travel documents.',
-    perms: { requests: 'none', scope: 'own', acceptQuotes: 'no', approvalLimit: 0, approveQuotes: 'no', bookings: 'travelling', prices: 'no', documents: 'view', invoices: 'no', statement: 'no', manageUsers: 'no' } },
+    perms: { requests: 'none', scope: 'own', acceptQuotes: 'no', approvalLimit: 0, approveQuotes: 'no', bookings: 'travelling', prices: 'no', documents: 'view', invoices: 'no', statement: 'no', manageUsers: 'no', visas: 'none', approveVisas: 'no' } },
   { id: 's_admin', name: 'Supplier admin', builtin: true, side: 'supplier', desc: 'Owner or manager at the supplier. Orders, bills, payments, statement and colleagues.',
     perms: { requests: 'none', scope: 'account', acceptQuotes: 'no', approvalLimit: 0, approveQuotes: 'no', bookings: 'none', prices: 'yes', documents: 'none', invoices: 'no', statement: 'yes', manageUsers: 'yes', orders: 'respond', bills: 'upload', payments: 'yes' } },
   { id: 's_res', name: 'Reservations', builtin: true, side: 'supplier', desc: 'Reservations staff. Sees and confirms purchase orders, no money.',
@@ -284,6 +290,9 @@ export function roleSummary(p: Perms, side: PortalSide = 'customer'): string[] {
   if (p.prices === 'no') n.push('Prices are hidden, and confirmations print without them.');
   if (p.invoices === 'yes') n.push('Sees invoices and receipts.');
   if (p.statement === 'yes') n.push('Sees the statement of account.');
+  const v = visaPerms(p);
+  if (v.visas !== 'none') n.push(v.visas === 'create' ? 'Sends visa requests and follows them.' : 'Follows visa requests without changing them.');
+  if (v.approve === 'yes') n.push('Approves colleagues’ visa requests when the account requires approval.');
   if (p.manageUsers === 'yes') n.push('Invites and manages colleagues.');
   return n;
 }

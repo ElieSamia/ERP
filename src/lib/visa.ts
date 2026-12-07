@@ -72,6 +72,8 @@ export type VisaProduct = {
   id: string; destId: string; name: string; type: VisaType; purposes: string[]; entries: string; validityDays: number; stayDays: number;
   procMin: number; procMax: number; expressOn: boolean; expressHours: number; expressFee: number;
   price: number; childPrice: number | null; childAge: number; cost: number; supplierId: string;
+  /** Individual customers (B2C); blank = the agency price. */
+  priceB2C: number | null; childPriceB2C: number | null;
   passportMonths: number; blankPages: number; appointment: boolean; appointmentPlace: string;
   minLeadDays: number; closures: Closure[]; agencies: { mode: 'all' | 'selected'; ids: string[] };
   instructions: string; active: boolean; reqs: ProductReq[]; conditions: Condition[]; checklist: CheckStep[];
@@ -284,3 +286,61 @@ export function describeCond(c: RuleCond, groups: Group[]) {
     case 'permitMonths': return `residence permit valid ${c.num}+ months`;
   }
 }
+
+/* ------------------------------------------------------------------ requests (11.1) ------------------------------------------------------------------ */
+export const VR_STATES = [['draft', 'Draft'], ['approval', 'Waiting for agency approval'], ['submitted', 'Submitted'], ['cancelled', 'Cancelled']] as const;
+export type VRStatus = (typeof VR_STATES)[number][0];
+export const VR_BADGE: Record<string, string> = { draft: '', approval: 'b-amber', submitted: 'b-accent', cancelled: 'b-red' };
+export type VTraveller = { id: string; givenName: string; familyName: string; bornOn: string; gender: string; passportNumber: string; passportExpiry: string; answers: Record<string, string> };
+export type VDoc = { id: string; reqKey: string; travellerId: string; name: string; size: number; type: string; at: string; by: string; fromPortal?: boolean };
+export type VMessage = { at: string; by: string; side: 'customer' | 'staff' | 'system'; text: string };
+export type VPriceLine = { travellerId: string; name: string; base: number; child: boolean; surcharge: number; express: number; total: number };
+export type VisaRequest = {
+  id: string; ref: string; contactId: string; contactName: string; contactType: string; source: 'portal' | 'staff'; createdById: string; createdBy: string;
+  /** The CRM opportunity it belongs to. */
+  leadId: string; leadRef: string;
+  passport: string; residence: string; holds: string[] | null; purpose: string; destId: string; destName: string; productId: string; productName: string; productType: string;
+  express: boolean; travelDate: string; returnDate: string; travellers: VTraveller[]; answers: Record<string, string>; docs: VDoc[];
+  status: VRStatus; approval: { by: string; at: string; skipped?: boolean; reason?: string } | null; rejected: { by: string; at: string; reason: string } | null;
+  messages: VMessage[]; price: { lines: VPriceLine[]; total: number } | null; createdAt: string; submittedAt: string;
+};
+export const blankTraveller = (): VTraveller => ({ id: uid(), givenName: '', familyName: '', bornOn: '', gender: '', passportNumber: '', passportExpiry: '', answers: {} });
+export const travellerName = (t: VTraveller) => `${t.givenName} ${t.familyName}`.trim() || 'New traveller';
+/** Profile fields a requirement can fill from; nationality is the request's passport. */
+export const PROFILE_KEYS = ['givenName', 'familyName', 'bornOn', 'gender', 'passportNumber', 'passportExpiry'] as const;
+
+/** A product's requirements for one case: minus those the rule drops, plus the library items it adds. */
+export function effectiveReqs(p: VisaProduct, over: Rule['over'] | null): ProductReq[] {
+  const drop = new Set(over?.removeReqs ?? []);
+  const kept = p.reqs.filter((r) => !drop.has(r.key) && !(r.reqId && drop.has(r.reqId)));
+  const extra = (over?.addReqs ?? []).filter((id) => !kept.some((r) => r.reqId === id)).map((id): ProductReq => ({
+    key: `add-${id}`, reqId: id, own: null, required: true, hidden: false, section: '', label: '', help: '', min: '', max: '', pattern: '',
+  }));
+  return [...kept, ...extra];
+}
+export const ageOn = (bornOn: string, on: string): number | null => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(bornOn) || !/^\d{4}-\d{2}-\d{2}$/.test(on)) return null;
+  const [y1, m1, d1] = bornOn.split('-').map(Number), [y2, m2, d2] = on.split('-').map(Number);
+  return y2 - y1 - (m2 < m1 || (m2 === m1 && d2 < d1) ? 1 : 0);
+};
+export const daysBetween = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse(a)) / 864e5);
+export function travellerCtx(r: Pick<VisaRequest, 'passport' | 'residence' | 'purpose' | 'travelDate' | 'returnDate' | 'travellers'>, t: VTraveller, today: string): FormCtx {
+  return {
+    age: ageOn(t.bornOn, r.travelDate || today), gender: t.gender, nationality: r.passport, residence: r.residence, purpose: r.purpose,
+    stayDays: r.returnDate && r.travelDate ? daysBetween(r.travelDate, r.returnDate) : null, travellers: r.travellers.length,
+    daysToTravel: r.travelDate ? daysBetween(today, r.travelDate) : null,
+  };
+}
+/** The answer to a form item: from the traveller's profile when the requirement is linked to one, else typed in. */
+export function answerOf(it: FormItem, t: VTraveller | null, r: Pick<VisaRequest, 'answers' | 'passport'>): string {
+  if (it.def.scope === 'request' || !t) return r.answers[it.key] ?? '';
+  if (it.def.profileField === 'nationality') return r.passport;
+  if ((PROFILE_KEYS as readonly string[]).includes(it.def.profileField)) return String(t[it.def.profileField as (typeof PROFILE_KEYS)[number]] ?? '');
+  return t.answers[it.key] ?? '';
+}
+/** Answers keyed by requirement for conditions: profile-linked items read the profile. */
+export function answerMap(items: FormItem[], t: VTraveller | null, r: Pick<VisaRequest, 'answers' | 'passport'>) {
+  return Object.fromEntries(items.map((i) => [i.key, answerOf(i, t, r)]));
+}
+export const MIME: Record<string, string[]> = { pdf: ['application/pdf'], jpg: ['image/jpeg'], png: ['image/png'] };
+export const MAX_UPLOAD_MB = 4;

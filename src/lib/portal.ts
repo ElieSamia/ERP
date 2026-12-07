@@ -6,7 +6,7 @@ import { db } from './db';
 import { HttpError, oid } from './api';
 import { PORTAL_COOKIE, SESSION_HOURS, signPortal } from './session-token';
 import {
-  BUILTIN_ROLES, DEFAULT_PORTAL, REQ_TO_STAGE, TRAVEL_DOC_KINDS, label, LEAD_STAGES, todayISO, travList,
+  BUILTIN_ROLES, DEFAULT_PORTAL, visaPerms, REQ_TO_STAGE, TRAVEL_DOC_KINDS, label, LEAD_STAGES, todayISO, travList,
   type Perms, type PortalRole, type PortalSettings, type PortalSide, type RequestStatus,
 } from './constants';
 import { publicDocs } from './attachments';
@@ -17,7 +17,7 @@ import type { Booking, BookingDoc, PortalAccountUser, Request } from './types';
 /* ---------- Roles and settings ---------- */
 export async function getRoles(): Promise<PortalRole[]> {
   const custom = await (await db()).collection('portalRoles').find({}).sort({ name: 1 }).toArray();
-  return [...BUILTIN_ROLES, ...custom.map((r) => ({ id: String(r._id), name: String(r.name), desc: String(r.desc || ''), builtin: false, side: 'customer' as const, perms: r.perms as Perms }))];
+  return [...BUILTIN_ROLES, ...custom.map((r) => { const p = r.perms as Perms; const v = visaPerms(p); return { id: String(r._id), name: String(r.name), desc: String(r.desc || ''), builtin: false, side: 'customer' as const, perms: { ...p, visas: v.visas, approveVisas: v.approve } }; })];
 }
 export async function getPortalSettings(): Promise<PortalSettings> {
   const d = await (await db()).collection<{ _id: string } & Partial<PortalSettings>>('settings').findOne({ _id: 'portal' });
@@ -272,6 +272,7 @@ const perms = z.object({
   requests: z.enum(['none', 'view', 'create']), scope: z.enum(['account', 'own']), acceptQuotes: z.enum(['yes', 'no']),
   approvalLimit: z.coerce.number().min(0).max(10000000), approveQuotes: z.enum(['yes', 'no']), bookings: z.enum(['none', 'travelling', 'view']),
   prices: z.enum(['yes', 'no']), documents: z.enum(['none', 'view', 'upload']), invoices: z.enum(['yes', 'no']), statement: z.enum(['yes', 'no']), manageUsers: z.enum(['yes', 'no']),
+  visas: z.enum(['none', 'view', 'create']).optional(), approveVisas: z.enum(['yes', 'no']).optional(),
 });
 export const roleSchema = z.object({ name: z.string().trim().min(1, 'Name the role.').max(60), desc: z.string().trim().max(300).default(''), perms });
 

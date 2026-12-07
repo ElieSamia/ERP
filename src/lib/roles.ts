@@ -13,8 +13,8 @@ const all = (l: Level) => Object.fromEntries(AREAS.map(([k]) => [k, l])) as Reco
 const pick = (base: Level, over: Partial<Record<Area, Level>>) => ({ ...all(base), ...over });
 export const DEFAULT_ROLES: Role[] = [
   { id: 'staff-full', name: 'Staff (full access)', perms: all('edit'), costs: true, builtin: true },
-  { id: 'sales', name: 'Sales', costs: false, perms: pick('none', { crm: 'edit', bookings: 'edit', rates: 'edit', calendar: 'edit', contacts: 'edit', products: 'view', marketing: 'edit', whatsapp: 'edit', portal: 'view', invoicing: 'view' }) },
-  { id: 'reservations', name: 'Reservations', costs: true, perms: pick('none', { crm: 'view', bookings: 'edit', rates: 'edit', calendar: 'edit', contacts: 'edit', products: 'view', purchasing: 'edit', whatsapp: 'edit', portal: 'edit', invoicing: 'view', visasetup: 'view' }) },
+  { id: 'sales', name: 'Sales', costs: false, perms: pick('none', { crm: 'edit', bookings: 'edit', rates: 'edit', calendar: 'edit', contacts: 'edit', products: 'view', marketing: 'edit', whatsapp: 'edit', portal: 'view', invoicing: 'view', visas: 'view' }) },
+  { id: 'reservations', name: 'Reservations', costs: true, perms: pick('none', { crm: 'view', bookings: 'edit', rates: 'edit', calendar: 'edit', contacts: 'edit', products: 'view', purchasing: 'edit', whatsapp: 'edit', portal: 'edit', invoicing: 'view', visasetup: 'view', visas: 'edit' }) },
   { id: 'accounts', name: 'Accounts', costs: true, perms: pick('none', { invoicing: 'edit', purchasing: 'edit', expenses: 'edit', accounting: 'edit', reports: 'view', contacts: 'view', bookings: 'view', calendar: 'view', crm: 'view' }) },
   { id: 'viewer', name: 'Viewer', costs: false, perms: pick('view', { accounting: 'none', expenses: 'none', purchasing: 'none' }) },
 ];
@@ -30,7 +30,7 @@ export async function listRoles(): Promise<Role[]> {
 const PAGE: [string, Area][] = [
   ['/crm', 'crm'], ['/bookings', 'bookings'], ['/rates', 'rates'], ['/calendar', 'calendar'], ['/products', 'products'], ['/contacts', 'contacts'],
   ['/invoicing', 'invoicing'], ['/purchasing', 'purchasing'], ['/expenses', 'expenses'], ['/accounting', 'accounting'], ['/reports', 'reports'],
-  ['/marketing', 'marketing'], ['/whatsapp', 'whatsapp'], ['/b2b', 'portal'], ['/visas/setup', 'visasetup'],
+  ['/marketing', 'marketing'], ['/whatsapp', 'whatsapp'], ['/b2b', 'portal'], ['/visas/setup', 'visasetup'], ['/visas', 'visas'],
   ['/print/booking', 'bookings'], ['/print/vouchers', 'bookings'], ['/print/invoice', 'invoicing'], ['/print/receipt', 'invoicing'], ['/print/credit', 'invoicing'],
   ['/print/refund', 'invoicing'], ['/print/statement', 'invoicing'], ['/print/po', 'purchasing'], ['/print/voucher', 'purchasing'], ['/print/supstatement', 'purchasing'], ['/print/recon', 'invoicing'],
 ];
@@ -38,7 +38,7 @@ const API: [string, Area][] = [
   ['/api/leads', 'crm'], ['/api/bookings', 'bookings'], ['/api/rates', 'rates'], ['/api/reminders', 'calendar'], ['/api/calendar', 'calendar'],
   ['/api/products', 'products'], ['/api/contacts', 'contacts'], ['/api/invoices', 'invoicing'], ['/api/credits', 'invoicing'], ['/api/purchases', 'purchasing'],
   ['/api/expenses', 'expenses'], ['/api/accounting', 'accounting'], ['/api/moves', 'accounting'], ['/api/reports', 'reports'], ['/api/marketing', 'marketing'],
-  ['/api/whatsapp', 'whatsapp'], ['/api/b2b', 'portal'], ['/api/social', 'marketing'], ['/api/recons', 'invoicing'], ['/api/visa-setup', 'visasetup'],
+  ['/api/whatsapp', 'whatsapp'], ['/api/b2b', 'portal'], ['/api/social', 'marketing'], ['/api/recons', 'invoicing'], ['/api/visa-setup', 'visasetup'], ['/api/visas', 'visas'],
 ];
 const under = (p: string, x: string) => p === x || p.startsWith(`${x}/`);
 // Lookups that other screens need (choosing a customer on a booking, a product from the catalogue): readable by all staff.
