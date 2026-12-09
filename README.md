@@ -122,7 +122,34 @@ A travel agency ERP built with Next.js and MongoDB, following the design of the 
   warn, block). src/lib/visadb.ts: reading, first-use seed (4 groups, 28 starter requirements), coverage grid and rule
   tester. src/lib/visaxlsx.ts: whole catalogue to and from Excel (Groups, Library, Destinations, Products, Rules; the
   rules of each destination on the sheet are replaced, unless one of its rows has a problem). One API route:
-  src/app/api/visa-setup/[...path]. Checklist steps carry due rules and follow-up flags, used from 11.2.
+  src/app/api/visa-setup/[a] (and [a]/[b], [a]/[b]/[c]) with the handlers in src/lib/visaroutes.ts. Checklist steps carry due rules and follow-up flags, used from 11.2.
+  11.0.2–11.0.3: destinations are added region first (REGION_COUNTRIES / regionOf in countries.ts) and listed by
+  region; Clone on destination and product rows; a field hidden by default and shown by a condition is placed right
+  after the field that condition checks, in that field's section.
+- **Global Visa, requests** (phase 11.1): collection `visaRequests` (VIS-NNNN), src/lib/visareq.ts (create, edit, the
+  full check `checkVR`: missing fields and documents per traveller and for the request, passport validity after return,
+  blocks, eligibility per traveller with their age; price per traveller = adult or child price, rule override, condition
+  surcharges, express), files in src/lib/filestore.ts (private Blob; LOCAL_FILES_DIR for local tests only; 4 MB per
+  file). Portal: /portal/visas (role permissions `visas` and `approveVisas`, older custom roles fall back to requests /
+  approveQuotes). Agency approval: contact `visaApproval {on, above}`, set by staff on the contact page or by the
+  agency's admin on the portal Team page; approvers' own requests go straight through. Staff: /visas (area `visas`),
+  /visas/requests/new prepares a request for an agency; when the agency requires approval, staff send it for approval
+  or skip with a reason. APIs: src/app/api/visas/[a]… and src/app/api/portal/visas/[a]…, handlers in
+  src/lib/visareqroutes.ts. Statuses so far: draft, approval, submitted, cancelled (11.2 adds the visa desk).
+  11.1.1: CRM link — a request sent to us creates an opportunity (source “Visa request”, value = total) unless it was
+  started from one (/visas/requests/new?lead=…); the opportunity follows its value, travellers and date, gets its
+  messages in the activity, and is marked lost when a request it created is cancelled (`syncLead`). Staff requests can
+  be for individual customers (B2C), priced with the product's `priceB2C` / `childPriceB2C`. /visas is the dashboard
+  (src/lib/visadash.ts: KPIs, busiest destinations and clients, filters, Excel export).
+- **Global Visa, desk** (phase 11.2): src/lib/visadesk.ts. Statuses submitted → review (accepted: assigned,
+  checklist copied with due dates, booking with one visa line per traveller + draft invoice) → info (client fixes
+  the items marked “Needs fixing”, then sends back) → process (lodged; embassy reference, appointment, expected
+  decision) → done (outcome per traveller; approved needs the visa file, reqKey `__visa`). The opportunity moves
+  New → Qualified → Won/Lost. Steps with due dates feed the dashboard follow-ups and the calendar. Retention: the
+  daily cron (/api/cron/backup) deletes request documents `retentionDays` (Visa setup → settings, default 90) after
+  closing, keeping the visa files. The portal never receives steps, internal notes, booking or invoice links
+  (`forPortal`). Also: ERP forgot password (/api/auth/forgot, /reset/[token], one-hour links), administrator
+  New password link, Change my password in Settings; numbered requirements; file previews (FilePreview).
 - **10.12.1, supplier bills**: each bill stores a due date (typed, or bill date + the supplier's payment days
   `paymentDays` on the contact, else Settings' supplier terms), used by supplier aging and the Calendar. A recorded bill
   can be corrected (action editBill): its number at any time, its dates and notes while nothing is paid, credited or
