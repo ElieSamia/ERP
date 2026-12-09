@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import { countryName } from '@/lib/countries';
 import { fmtDateTime, money } from '@/lib/constants';
-import { VR_BADGE, VR_STATES, type VisaRequest } from '@/lib/visa';
+import { VR_BADGE, statusText, type VisaRequest } from '@/lib/visa';
 
 /** Visa requests as a table, for the ERP and the portal. */
 export function VisaRequestList({ rows, href, showAgency, filters, active, empty }: { rows: VisaRequest[]; href: string; showAgency: boolean; filters: [string, string, number][]; active: string; empty: string }) {
@@ -17,7 +17,7 @@ export function VisaRequestList({ rows, href, showAgency, filters, active, empty
               <td>{r.productName}<div className="muted" style={{ fontSize: 12.5 }}>{r.destName}</div></td>
               <td>{countryName(r.passport)} · {countryName(r.residence)}</td><td className="num">{r.travellers.length}</td><td>{r.travelDate}</td>
               <td className="num">{r.price ? money(r.price.total) : ''}</td>
-              <td><span className={`badge ${VR_BADGE[r.status]}`}>{VR_STATES.find(([k]) => k === r.status)?.[1]}</span></td>
+              <td><span className={`badge ${VR_BADGE[r.status]}`}>{statusText(r)}</span></td>
               <td>{fmtDateTime(r.messages.at(-1)?.at ?? r.createdAt)}</td></tr>))}
           </tbody></table></div>
       )}

@@ -49,13 +49,18 @@ export function QuoteBox({ r, hidePrice, children }: { r: Request; hidePrice?: b
 }
 
 /** The conversation between the customer and your team. "mine" is the side the viewer is on. */
-export function Thread({ messages, mine, canWrite, onSend, placeholder }: { messages: Request['messages']; mine: 'customer' | 'staff'; canWrite: boolean; onSend: (t: string) => Promise<void>; placeholder: string }) {
+export function Thread({ messages, mine, canWrite, onSend, placeholder, alt }: { messages: Request['messages']; mine: 'customer' | 'staff'; canWrite: boolean; onSend: (t: string) => Promise<void>; placeholder: string; alt?: { label: string; send: (t: string) => Promise<void> } }) {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   async function send() {
     if (!text.trim()) return;
     setBusy(true);
     try { await onSend(text); setText(''); } finally { setBusy(false); }
+  }
+  async function sendAlt() {
+    if (!text.trim() || !alt) return;
+    setBusy(true);
+    try { await alt.send(text); setText(''); } finally { setBusy(false); }
   }
   return (
     <section className="sheet">
@@ -72,6 +77,7 @@ export function Thread({ messages, mine, canWrite, onSend, placeholder }: { mess
           <label className="sr" htmlFor="rq-msg">Message</label>
           <textarea id="rq-msg" rows={2} placeholder={placeholder} value={text} onChange={(e) => setText(e.target.value)} />
           <button className="btn primary" onClick={send} disabled={busy || !text.trim()}>{busy ? 'Sending…' : 'Send message'}</button>
+          {alt && <button className="btn" onClick={sendAlt} disabled={busy || !text.trim()}>{alt.label}</button>}
         </div>
       )}
     </section>

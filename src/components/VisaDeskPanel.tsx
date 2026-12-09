@@ -2,20 +2,22 @@
 import Link from 'next/link';
 import { useState } from 'react';
 import { fmtDate, fmtDateTime, money } from '@/lib/constants';
-import { VISA_FILE, travellerName, type VisaRequest } from '@/lib/visa';
+import { VISA_FILE, isOnline, travellerName, type VisaRequest } from '@/lib/visa';
 import { FilePreview } from './FilePreview';
 
 type Act = (path: string, body?: unknown, ok?: string) => Promise<void>;
 const today = () => new Date().toISOString().slice(0, 10);
 
 /** Our side of a visa request: accept, assignment, embassy step, outcomes and visa files, checklist and internal notes. */
-export function VisaDeskPanel({ r, users, act, upload, busy, canEdit, fileUrl, removeFile, fixCount }: {
+export function VisaDeskPanel({ r, users, act, upload, busy, canEdit, fileUrl, removeFile, fixCount, product }: {
+  product: { applyName?: string; applyUrl?: string } | null;
   r: VisaRequest; users: { id: string; name: string }[]; act: Act; upload: (travellerId: string, file: File) => Promise<void>; busy: string; canEdit: boolean;
   fileUrl: (d: { id: string }) => string; removeFile: (d: VisaRequest['docs'][number]) => void; fixCount: number;
 }) {
   const [acc, setAcc] = useState({ assignedId: '', invoice: true });
   const [ask, setAsk] = useState('');
-  const [emb, setEmb] = useState(r.embassy);
+  const online = isOnline(r.productType);
+  const [emb, setEmb] = useState({ ...r.embassy, where: r.embassy.where || product?.applyName || '' });
   const [oc, setOc] = useState<Record<string, { result: string; visaNo: string; validFrom: string; validTo: string; reason: string }>>(
     Object.fromEntries(r.travellers.map((t) => [t.id, { result: r.outcomes[t.id]?.result ?? '', visaNo: r.outcomes[t.id]?.visaNo ?? '', validFrom: r.outcomes[t.id]?.validFrom ?? '', validTo: r.outcomes[t.id]?.validTo ?? '', reason: r.outcomes[t.id]?.reason ?? '' }])));
   const [note, setNote] = useState('');
@@ -48,7 +50,10 @@ export function VisaDeskPanel({ r, users, act, upload, busy, canEdit, fileUrl, r
         <h2>Ask the client for information</h2>
         <p className="hint" style={{ marginTop: 0 }}>Mark items as “Needs fixing” with a note (next to each item above), add anything else here, and send one message. The client can then change those answers and files, and send it back.</p>
         <textarea rows={2} style={{ width: '100%' }} placeholder="Anything else you need (optional)" value={ask} onChange={(e) => setAsk(e.target.value)} />
-        <div className="dlg-actions"><button className="btn primary" disabled={!!busy || (!fixCount && !ask.trim())} onClick={async () => { await act('ask', { text: ask }, 'Sent to the client.'); setAsk(''); }}>Send the request for information{fixCount ? ` (${fixCount} item${fixCount === 1 ? '' : 's'})` : ''}</button></div>
+        <div className="dlg-actions">
+          <button className="btn" disabled={!!busy || (!fixCount && !ask.trim())} onClick={async () => { await act('ask', { text: ask, via: 'whatsapp' }, 'Asked. WhatsApp opens with the message.'); setAsk(''); }}>Send, and by WhatsApp</button>
+          <button className="btn primary" disabled={!!busy || (!fixCount && !ask.trim())} onClick={async () => { await act('ask', { text: ask }, 'Sent to the client.'); setAsk(''); }}>Send the request for information{fixCount ? ` (${fixCount} item${fixCount === 1 ? '' : 's'})` : ''}</button>
+        </div>
       </section>}
       {r.status === 'info' && <section className="sheet desk" style={{ marginTop: 16 }}>
         <h2>Waiting for the client</h2>
@@ -57,17 +62,23 @@ export function VisaDeskPanel({ r, users, act, upload, busy, canEdit, fileUrl, r
       </section>}
 
       {active && <section className="sheet desk" style={{ marginTop: 16 }}>
-        <h2>Embassy</h2>
+        <h2>{online ? 'Online application' : 'Embassy / VFS application'}</h2>
+        {product?.applyUrl && <p className="hint" style={{ marginTop: 0 }}>Apply at <a className="link" href={product.applyUrl} target="_blank" rel="noreferrer">{product.applyName || product.applyUrl}</a></p>}
         <div className="grid">
-          <label className="fld"><span>Application or reference number</span><input value={emb.appRef} disabled={!canEdit || r.status === 'done'} onChange={(e) => setEmb({ ...emb, appRef: e.target.value })} /></label>
-          <label className="fld"><span>Appointment date</span><input type="date" value={emb.appointmentDate} disabled={!canEdit || r.status === 'done'} onChange={(e) => setEmb({ ...emb, appointmentDate: e.target.value })} /></label>
-          <label className="fld"><span>Appointment place</span><input value={emb.appointmentPlace} disabled={!canEdit || r.status === 'done'} onChange={(e) => setEmb({ ...emb, appointmentPlace: e.target.value })} /></label>
-          <label className="fld"><span>Lodged on</span><input type="date" value={emb.lodgedDate} disabled={!canEdit || r.status === 'done'} onChange={(e) => setEmb({ ...emb, lodgedDate: e.target.value })} /></label>
+          <label className="fld"><span>{online ? 'Government portal' : 'Embassy or VFS centre'}</span><input value={emb.where} disabled={!canEdit || r.status === 'done'} onChange={(e) => setEmb({ ...emb, where: e.target.value })} /></label>
+          <label className="fld"><span>Application number</span><input value={emb.appRef} disabled={!canEdit || r.status === 'done'} onChange={(e) => setEmb({ ...emb, appRef: e.target.value })} /></label>
+          {!online && <>
+            <label className="fld"><span>Appointment date</span><input type="date" value={emb.appointmentDate} disabled={!canEdit || r.status === 'done'} onChange={(e) => setEmb({ ...emb, appointmentDate: e.target.value })} /></label>
+            <label className="fld"><span>Appointment place</span><input value={emb.appointmentPlace} disabled={!canEdit || r.status === 'done'} onChange={(e) => setEmb({ ...emb, appointmentPlace: e.target.value })} /></label>
+          </>}
+          <label className="fld"><span>Applied on</span><input type="date" value={emb.lodgedDate} disabled={!canEdit || r.status === 'done'} onChange={(e) => setEmb({ ...emb, lodgedDate: e.target.value })} /></label>
+          <label className="fld"><span>Government fee paid on</span><input type="date" value={emb.paidDate} disabled={!canEdit || r.status === 'done'} onChange={(e) => setEmb({ ...emb, paidDate: e.target.value })} /></label>
+          <label className="fld"><span>Payment reference (optional)</span><input value={emb.payRef} disabled={!canEdit || r.status === 'done'} onChange={(e) => setEmb({ ...emb, payRef: e.target.value })} /></label>
           <label className="fld"><span>Decision expected</span><input type="date" value={emb.expectedDate} disabled={!canEdit || r.status === 'done'} onChange={(e) => setEmb({ ...emb, expectedDate: e.target.value })} /></label>
         </div>
         {canEdit && r.status !== 'done' && <div className="dlg-actions">
           <button className="btn" disabled={!!busy || !embDirty} onClick={() => act('embassy', emb, 'Saved.')}>Save</button>
-          {r.status === 'review' && <button className="btn primary" disabled={!!busy} onClick={() => act('embassy', { ...emb, lodge: true }, 'Lodged.')}>Lodged with the embassy</button>}
+          {r.status === 'review' && <button className="btn primary" disabled={!!busy} onClick={() => act('embassy', { ...emb, lodge: true }, 'Marked as applied: the client is told.')}>{online ? 'Application submitted online' : 'Application submitted to the embassy'}</button>}
         </div>}
       </section>}
 
@@ -99,6 +110,11 @@ export function VisaDeskPanel({ r, users, act, upload, busy, canEdit, fileUrl, r
         <p className="hint">When every traveller has an outcome, the request is completed and its opportunity is won (or lost if all were refused). Refusals keep the fee by default; issue a credit note from the invoice if you refund.</p>
       </section>}
 
+      {active && !r.steps.length && r.status !== 'done' && canEdit && <section className="sheet desk" style={{ marginTop: 16 }}>
+        <h2>Our checklist</h2>
+        <p className="hint" style={{ marginTop: 0 }}>This request has no checklist: it was accepted before its visa product had one, or the product has none yet.</p>
+        <div className="dlg-actions"><button className="btn" disabled={!!busy} onClick={() => act('checklist', {}, 'Checklist added.')}>Add the product’s checklist</button></div>
+      </section>}
       {active && r.steps.length > 0 && <section className="sheet desk" style={{ marginTop: 16 }}>
         <h2>Our checklist</h2>
         <ul className="steps">{r.steps.map((s) => (

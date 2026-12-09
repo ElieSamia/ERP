@@ -4,7 +4,7 @@ import { useMemo, useState } from 'react';
 import { countryName } from '@/lib/countries';
 import { fmtDateTime, money } from '@/lib/constants';
 import {
-  EDITABLE, VISA_FILE, reviewKey, VISA_BADGE, VR_BADGE, VR_STATES, answerMap, answerOf, blankTraveller, evaluateForm, fieldError, travellerCtx, travellerName,
+  EDITABLE, VISA_FILE, reviewKey, statusText, fmtD, VISA_BADGE, VR_BADGE, VR_STATES, answerMap, answerOf, blankTraveller, evaluateForm, fieldError, travellerCtx, travellerName,
   type FormItem, type LibraryReq, type ProductReq, type VDoc, type VTraveller, type VisaRequest,
 } from '@/lib/visa';
 import type { VRDetail } from '@/lib/visareqroutes';
@@ -80,11 +80,11 @@ export function VisaRequestEditor({ initial, base, mode, can }: { initial: VRDet
   async function act(path: string, body: unknown = {}, ok = '') {
     if (dirty && path === 'submit' && !(await save(true))) return;
     setBusy(path);
-    try { load(await call<VRDetail>(`${base}/requests/${r.id}/${path}`, 'POST', body)); if (ok) toast(ok); } catch (e) { fail(e); } finally { setBusy(''); }
+    try { const x = await call<VRDetail & { wa?: Wa }>(`${base}/requests/${r.id}/${path}`, 'POST', body); load(x); openWa(x.wa); if (ok) toast(x.wa?.sent ? 'Sent, also by WhatsApp.' : ok); } catch (e) { fail(e); } finally { setBusy(''); }
   }
   const setT = (i: number, x: Partial<VTraveller>) => setR({ ...r, travellers: r.travellers.map((t, j) => (j === i ? { ...t, ...x } : t)) });
   const needsApproval = d.approval.on && d.price.total > d.approval.above;
-  const label = VR_STATES.find(([k]) => k === r.status)?.[1] ?? r.status;
+  const label = statusText(r);
   const fileUrl = (doc: VDoc, dl = false) => `${base}/files/${r.id}/${doc.id}${dl ? '?dl=1' : ''}`;
 
   const mark = (tid: string, key: string) => {
@@ -179,7 +179,7 @@ export function VisaRequestEditor({ initial, base, mode, can }: { initial: VRDet
             );
           })}
           {draft && r.status === 'draft' && <div style={{ marginTop: 12 }}><button className="btn" onClick={() => setR({ ...r, travellers: [...r.travellers, blankTraveller()] })}>Add traveller</button></div>}
-          {mode === 'staff' && <VisaDeskPanel r={r} users={d.users} act={act} busy={busy} canEdit={can.edit} fileUrl={(x) => `${base}/files/${r.id}/${x.id}`} removeFile={removeFile} fixCount={fixCount}
+          {mode === 'staff' && <VisaDeskPanel product={d.product} r={r} users={d.users} act={act} busy={busy} canEdit={can.edit} fileUrl={(x) => `${base}/files/${r.id}/${x.id}`} removeFile={removeFile} fixCount={fixCount}
             upload={async (travellerId, file) => { const form = new FormData(); form.append('file', file, file.name); form.append('travellerId', travellerId); setBusy('up'); try { load(await call<VRDetail>(`${base}/requests/${r.id}/visa-file`, 'POST', undefined, form)); toast('Visa uploaded.'); } catch (e) { fail(e); } finally { setBusy(''); } }} />}
           {!r.travellers.length && !draft && <div className="empty" style={{ marginTop: 16 }}>No travellers.</div>}
 
@@ -188,8 +188,10 @@ export function VisaRequestEditor({ initial, base, mode, can }: { initial: VRDet
             <div className="grid">{reqItems.map((it) => field(it, null, -1))}</div>
           </section>}
 
-          <div style={{ marginTop: 16 }}><Thread messages={r.messages} mine={mode === 'staff' ? 'staff' : 'customer'} canWrite={r.status !== 'cancelled'} placeholder={mode === 'staff' ? 'Message to the agency' : 'Message to our visa team'}
-            onSend={async (text) => { try { load(await call<VRDetail>(`${base}/requests/${r.id}/message`, 'POST', { text })); } catch (e) { fail(e); } }} /></div>
+          <div style={{ marginTop: 16 }}><Thread messages={r.messages} mine={mode === 'staff' ? 'staff' : 'customer'} canWrite={r.status !== 'cancelled'}
+            placeholder={mode === 'portal' ? 'Message to our visa team' : r.contactType === 'customer' ? 'Message to the customer (sent by email)' : 'Message to the agency (shown in their portal)'}
+            onSend={async (text) => { try { load(await call<VRDetail>(`${base}/requests/${r.id}/message`, 'POST', { text })); } catch (e) { fail(e); } }}
+            alt={mode === 'staff' ? { label: 'Send by WhatsApp', send: async (text) => { try { const x = await call<VRDetail & { wa?: Wa }>(`${base}/requests/${r.id}/message`, 'POST', { text, via: 'whatsapp' }); load(x); openWa(x.wa); } catch (e) { fail(e); } } } : undefined} /></div>
         </div>
 
         <aside className="chatter" style={{ alignSelf: 'start' }}>
@@ -224,12 +226,18 @@ export function VisaRequestEditor({ initial, base, mode, can }: { initial: VRDet
             <p className="muted" style={{ fontSize: 13.5, marginTop: 0 }}>Our visa team asked for a few changes (see the messages and the items marked “To fix”). Update them, then send it back.</p>
             {draft && <button className="btn primary" style={{ width: '100%' }} disabled={!!busy} onClick={async () => { if (dirty && !(await save(true))) return; await act('resubmit', {}, 'Sent back to our visa team.'); }}>Send back to the visa team</button>}
           </>}
-          {['review', 'process', 'done'].includes(r.status) && mode === 'portal' && <p className="muted" style={{ fontSize: 13.5 }}>{r.status === 'review' ? 'Our visa team is reviewing your request.' : r.status === 'process' ? `Lodged with the embassy${r.embassy.expectedDate ? `; decision expected around ${r.embassy.expectedDate}` : ''}.` : 'Completed. Approved visas can be downloaded from each traveller above.'}</p>}
+          {['review', 'process', 'done'].includes(r.status) && mode === 'portal' && <p className="muted" style={{ fontSize: 13.5 }}>{r.status === 'review' ? 'Our visa team is reviewing your request.' : r.status === 'process' ? `${statusText(r)}${r.embassy.expectedDate ? ` (around ${fmtD(r.embassy.expectedDate)})` : ''}.` : 'Completed. Approved visas can be downloaded from each traveller above.'}</p>}
           {r.status === 'submitted' && <p className="muted" style={{ fontSize: 13.5 }}>Sent {fmtDateTime(r.submittedAt)}{r.approval && !r.approval.skipped ? `, approved by ${r.approval.by}` : ''}. {mode === 'portal' ? 'Our visa team will review it and message you here.' : ''}</p>}
         </aside>
       </div>
     </>
   );
+}
+type Wa = { sent: boolean; url: string; phone: string };
+/** After a WhatsApp send: sent from the ERP, or WhatsApp opens with the message written (pick the chat if no number is on file). */
+export function openWa(wa?: Wa) {
+  if (!wa) return;
+  if (!wa.sent && wa.url && !window.open(wa.url, '_blank', 'noopener')) window.location.href = wa.url;
 }
 const pickEdit = (r: VisaRequest) => ({ travellers: r.travellers, answers: r.answers, express: r.express, travelDate: r.travelDate, returnDate: r.returnDate });
 
