@@ -8,7 +8,7 @@ export const channelOf = (r: VisaRequest) => (r.contactType === 'customer' ? 'b2
 export const CHANNELS: [string, string][] = [['portal', 'B2B portal'], ['staff', 'B2B, prepared by our team'], ['b2c', 'Individual customer (B2C)']];
 export const STATUS_GROUPS: [string, string, (s: string) => boolean][] = [
   ['open', 'Open', (s) => ['submitted', 'review', 'info', 'process'].includes(s)], ['new', 'New, to accept', (s) => s === 'submitted'], ['review', 'Under review', (s) => s === 'review'],
-  ['info', 'Information needed', (s) => s === 'info'], ['process', 'With the embassy', (s) => s === 'process'], ['done', 'Completed', (s) => s === 'done'],
+  ['info', 'Information needed', (s) => s === 'info'], ['process', 'Applied, waiting for decision', (s) => s === 'process'], ['done', 'Completed', (s) => s === 'done'],
   ['approval', 'Waiting for agency approval', (s) => s === 'approval'], ['draft', 'Drafts', (s) => s === 'draft'], ['cancelled', 'Cancelled', (s) => s === 'cancelled'], ['all', 'All', () => true],
 ];
 export async function dashboard(x: DashFilter) {

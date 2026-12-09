@@ -74,6 +74,8 @@ export type VisaProduct = {
   price: number; childPrice: number | null; childAge: number; cost: number; supplierId: string;
   /** Individual customers (B2C); blank = the agency price. */
   priceB2C: number | null; childPriceB2C: number | null;
+  /** Where we apply: the government portal (online visas) or the embassy / VFS centre, and its link. */
+  applyName: string; applyUrl: string;
   passportMonths: number; blankPages: number; appointment: boolean; appointmentPlace: string;
   minLeadDays: number; closures: Closure[]; agencies: { mode: 'all' | 'selected'; ids: string[] };
   instructions: string; active: boolean; reqs: ProductReq[]; conditions: Condition[]; checklist: CheckStep[];
@@ -92,6 +94,8 @@ export type Rule = {
   id: string; destId: string; passport: CountrySet; residence: ResidenceSet; cond: RuleCond; productIds: string[]; result: RuleResult;
   over: { price: number | null; childPrice: number | null; procMin: number | null; procMax: number | null; addReqs: string[]; removeReqs: string[] };
   note: string;
+  /** Set when equally specific rules are combined: each product's own changes. */
+  overFor?: Record<string, Rule['over']>;
 };
 export const EMPTY_RULE_OVER: Rule['over'] = { price: null, childPrice: null, procMin: null, procMax: null, addReqs: [], removeReqs: [] };
 
@@ -153,11 +157,27 @@ export function decideDestination(rules: Rule[], ctx: Ctx, gm: GroupMap): DestOu
   for (const { r, score } of cands) {
     const st = condState(r.cond, ctx, gm);
     if (st === 'unknown') { questions.add(r.cond.kind); continue; }
-    if (st === 'met') return { result: r.result, rule: r, score, questions: [...questions], depends: questions.size > 0 };
+    if (st === 'met') {
+      // Equally specific “Offered” rules add up: each can offer its own products to the same travellers.
+      let rule = r;
+      if (r.result === 'offered') {
+        const same = cands.filter((c) => c.r !== r && c.score === score && c.r.result === 'offered' && condState(c.r.cond, ctx, gm) === 'met');
+        if (same.length) {
+          const all = [r, ...same.map((c) => c.r)];
+          // Each product keeps the price and requirement changes of the rule that offers it.
+          const overFor: Record<string, Rule['over']> = {};
+          for (const x of [...all].reverse()) for (const pid of x.productIds) overFor[pid] = x.over;
+          rule = { ...r, productIds: all.some((x) => !x.productIds.length) ? [] : [...new Set(all.flatMap((x) => x.productIds))], overFor };
+        }
+      }
+      return { result: r.result, rule, score, questions: [...questions], depends: questions.size > 0 };
+    }
   }
   return { result: 'none', rule: null, score: 0, questions: [...questions], depends: questions.size > 0 };
 }
 
+/** The changes (price, requirements…) that apply to one product under a rule. */
+export const overOf = (r: Rule, productId: string): Rule['over'] => r.overFor?.[productId] ?? r.over;
 export type ProductOffer = { product: VisaProduct; price: number; childPrice: number | null; procMin: number; procMax: number; unavailable: string };
 /** Why a product can't be requested (agency, lead time, closures, purpose), or '' when it can. */
 export function productBlock(p: VisaProduct, o: { agencyId?: string; travelDate?: string; today?: string; purpose?: string | null }): string {
@@ -175,10 +195,10 @@ export function productBlock(p: VisaProduct, o: { agencyId?: string; travelDate?
 export function offersFor(o: DestOutcome, products: VisaProduct[], opt: Parameters<typeof productBlock>[1] = {}): ProductOffer[] {
   if (o.result !== 'offered' || !o.rule) return [];
   const r = o.rule;
-  return products.filter((p) => p.active && (!r.productIds.length || r.productIds.includes(p.id))).map((p) => ({
-    product: p, price: r.over.price ?? p.price, childPrice: r.over.childPrice ?? p.childPrice,
-    procMin: r.over.procMin ?? p.procMin, procMax: r.over.procMax ?? p.procMax, unavailable: productBlock(p, opt),
-  }));
+  return products.filter((p) => p.active && (!r.productIds.length || r.productIds.includes(p.id))).map((p) => {
+    const ov = overOf(r, p.id);
+    return { product: p, price: ov.price ?? p.price, childPrice: ov.childPrice ?? p.childPrice, procMin: ov.procMin ?? p.procMin, procMax: ov.procMax ?? p.procMax, unavailable: productBlock(p, opt) };
+  });
 }
 
 /* ------------------------------------------------------------------ the form ------------------------------------------------------------------ */
@@ -290,7 +310,7 @@ export function describeCond(c: RuleCond, groups: Group[]) {
 /* ------------------------------------------------------------------ requests (11.1) ------------------------------------------------------------------ */
 export const VR_STATES = [
   ['draft', 'Draft'], ['approval', 'Waiting for agency approval'], ['submitted', 'Submitted'], ['review', 'Under review'], ['info', 'Information needed'],
-  ['process', 'With the embassy'], ['done', 'Completed'], ['cancelled', 'Cancelled'],
+  ['process', 'Applied, waiting for decision'], ['done', 'Completed'], ['cancelled', 'Cancelled'],
 ] as const;
 export type VRStatus = (typeof VR_STATES)[number][0];
 export const VR_BADGE: Record<string, string> = { draft: '', approval: 'b-amber', submitted: 'b-accent', review: 'b-accent', info: 'b-amber', process: 'b-accent', done: 'b-green', cancelled: 'b-red' };
@@ -299,8 +319,17 @@ export const EDITABLE: string[] = ['draft', 'info'];
 export const VISA_FILE = '__visa';
 export type VOutcome = { result: 'approved' | 'refused'; visaNo: string; validFrom: string; validTo: string; reason: string; at: string; by: string };
 export type VStep = { id: string; title: string; dueKind: string; days: number; due: string; userId: string; userName: string; roleId: string; followUp: boolean; done: boolean; doneAt: string; doneBy: string };
-export type VEmbassy = { appRef: string; appointmentDate: string; appointmentPlace: string; lodgedDate: string; expectedDate: string };
-export const EMPTY_EMBASSY: VEmbassy = { appRef: '', appointmentDate: '', appointmentPlace: '', lodgedDate: '', expectedDate: '' };
+export type VEmbassy = { appRef: string; appointmentDate: string; appointmentPlace: string; lodgedDate: string; expectedDate: string; where: string; paidDate: string; payRef: string };
+export const EMPTY_EMBASSY: VEmbassy = { appRef: '', appointmentDate: '', appointmentPlace: '', lodgedDate: '', expectedDate: '', where: '', paidDate: '', payRef: '' };
+/** Visas applied for online, on a government portal, rather than at an embassy or VFS centre. */
+export const ONLINE_TYPES = ['evisa', 'evoa', 'eta', 'security'];
+export const isOnline = (type: string) => ONLINE_TYPES.includes(type);
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+/** 2027-01-23 → 23 Jan 2027 (the same on the server and in the browser). */
+export const fmtD = (d: string) => (/^\d{4}-\d{2}-\d{2}/.test(d) ? `${Number(d.slice(8, 10))} ${MONTHS[Number(d.slice(5, 7)) - 1]} ${d.slice(0, 4)}` : d);
+/** The status as people read it: “applied” says online or at the embassy, by visa type. */
+export const statusText = (r: { status: string; productType: string }) =>
+  r.status === 'process' ? (isOnline(r.productType) ? 'Applied online, waiting for decision' : 'Applied at the embassy, waiting for decision') : VR_STATES.find(([k]) => k === r.status)?.[1] ?? r.status;
 export type VTraveller = { id: string; givenName: string; familyName: string; bornOn: string; gender: string; passportNumber: string; passportExpiry: string; answers: Record<string, string> };
 export type VDoc = { id: string; reqKey: string; travellerId: string; name: string; size: number; type: string; at: string; by: string; fromPortal?: boolean };
 export type VMessage = { at: string; by: string; side: 'customer' | 'staff' | 'system'; text: string };

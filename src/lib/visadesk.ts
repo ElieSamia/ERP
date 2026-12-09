@@ -7,7 +7,7 @@ import { logActivity } from './activity';
 import { todayISO } from './constants';
 import { putFile } from './filestore';
 import { getProduct, visaSettings } from './visadb';
-import { MAX_UPLOAD_MB, MIME, VISA_FILE, reviewKey, travellerName, type VStep, type VisaRequest } from './visa';
+import { MAX_UPLOAD_MB, MIME, VISA_FILE, fmtD, isOnline, reviewKey, travellerName, type VStep, type VisaRequest } from './visa';
 import { VR, addVRMessage, checkVR, getVR, notifyVR, syncLead, toVR } from './visareq';
 
 /**
@@ -41,6 +41,32 @@ async function saveSteps(id: string) {
   await (await db()).collection(VR).updateOne({ _id: new ObjectId(id) }, { $set: { steps: computeSteps(r, r.steps) } });
 }
 
+/** The product's checklist as steps on one request, with owners resolved. */
+async function buildSteps(p: Awaited<ReturnType<typeof getProduct>> | null, assignedId: string): Promise<VStep[]> {
+  const steps: VStep[] = (p?.checklist ?? []).map((s) => ({
+    id: s.id, title: s.title, dueKind: s.due, days: s.days, due: '', followUp: s.followUp && s.due !== 'none',
+    userId: s.who === 'user' ? s.whoId : s.who === 'assigned' ? assignedId : '', userName: '', roleId: s.who === 'role' ? s.whoId : '', done: false, doneAt: '', doneBy: '',
+  }));
+  for (const s of steps) if (s.userId) s.userName = (await userName(s.userId)) || '';
+  if (steps.some((s) => s.roleId)) {
+    const roles = await (await import('./roles')).listRoles();
+    for (const s of steps) if (s.roleId) s.userName = `anyone with the role ${roles.find((x) => x.id === s.roleId)?.name ?? s.roleId}`;
+  }
+  return steps;
+}
+/** A request accepted before its product had a checklist picks it up now. */
+export async function addChecklist(id: string, by: string) {
+  const r = toVR(await getVR(id));
+  if (!['review', 'info', 'process'].includes(r.status)) throw new HttpError(409, 'The checklist can be added while the request is being processed.');
+  if (r.steps.length) throw new HttpError(409, 'This request already has its checklist.');
+  const p = await getProduct(r.productId).catch(() => null);
+  const steps = await buildSteps(p, r.assignedId);
+  if (!steps.length) throw new HttpError(409, 'This visa product has no checklist yet. Add the steps in Visa setup first.');
+  await (await db()).collection(VR).updateOne({ _id: new ObjectId(id) }, { $set: { steps: computeSteps(r, steps) } });
+  await logActivity('visarequest', id, by, `Checklist added from the visa product (${steps.length} steps).`);
+  return toVR(await getVR(id));
+}
+
 /* ---------- accept ---------- */
 export const acceptSchema = z.object({ assignedId: z.string().max(40).default(''), invoice: z.boolean().default(true) });
 export async function acceptVR(id: string, me: { sub: string; name: string }, x: z.infer<typeof acceptSchema>) {
@@ -52,15 +78,7 @@ export async function acceptVR(id: string, me: { sub: string; name: string }, x:
   const p = await getProduct(r.productId).catch(() => null);
   const acceptedAt = iso();
   const base: VisaRequest = { ...r, assignedId, assignedName, acceptedAt };
-  const steps: VStep[] = (p?.checklist ?? []).map((s) => ({
-    id: s.id, title: s.title, dueKind: s.due, days: s.days, due: '', followUp: s.followUp && s.due !== 'none',
-    userId: s.who === 'user' ? s.whoId : s.who === 'assigned' ? assignedId : '', userName: '', roleId: s.who === 'role' ? s.whoId : '', done: false, doneAt: '', doneBy: '',
-  }));
-  for (const s of steps) if (s.userId) s.userName = (await userName(s.userId)) || '';
-  if (steps.some((s) => s.roleId)) {
-    const roles = await (await import('./roles')).listRoles();
-    for (const s of steps) if (s.roleId) s.userName = `anyone with the role ${roles.find((x) => x.id === s.roleId)?.name ?? s.roleId}`;
-  }
+  const steps = await buildSteps(p, assignedId);
   const set: Record<string, unknown> = { status: 'review', assignedId, assignedName, acceptedAt: new Date(acceptedAt), acceptedBy: me.name, steps: computeSteps(base, steps) };
   // The money: one booking with a visa line per traveller (sold at the request price, cost from the product), and its draft invoice.
   if (x.invoice && r.price && r.price.total > 0 && !r.bookingId) {
@@ -149,32 +167,40 @@ export async function resubmitVR(id: string, by: string, side: 'customer' | 'sta
   return toVR(await getVR(id));
 }
 
-/* ---------- the embassy ---------- */
+/* ---------- the application (online, or at the embassy / VFS) ---------- */
 const date = z.union([z.literal(''), z.string().regex(/^\d{4}-\d{2}-\d{2}$/)]).default('');
-export const embassySchema = z.object({ appRef: z.string().trim().max(100).default(''), appointmentDate: date, appointmentPlace: z.string().trim().max(200).default(''), lodgedDate: date, expectedDate: date, lodge: z.boolean().default(false) });
+export const embassySchema = z.object({
+  appRef: z.string().trim().max(100).default(''), appointmentDate: date, appointmentPlace: z.string().trim().max(200).default(''), lodgedDate: date, expectedDate: date,
+  where: z.string().trim().max(200).default(''), paidDate: date, payRef: z.string().trim().max(100).default(''), lodge: z.boolean().default(false),
+});
 export async function embassyVR(id: string, x: z.infer<typeof embassySchema>, by: string) {
   const r = toVR(await getVR(id));
   if (!['review', 'process', 'info'].includes(r.status)) throw new HttpError(409, 'Accept the request first.');
+  const online = isOnline(r.productType);
   const { lodge, ...embassy } = x;
+  if (online) { embassy.appointmentDate = ''; embassy.appointmentPlace = ''; }
   if (lodge && !embassy.lodgedDate) embassy.lodgedDate = todayISO();
   const set: Record<string, unknown> = { embassy };
-  if (lodge) { if (r.status !== 'review') throw new HttpError(409, 'Only a request under review can be lodged.'); set.status = 'process'; }
+  if (lodge) { if (r.status !== 'review') throw new HttpError(409, 'Only a request under review can be marked as applied.'); set.status = 'process'; }
   await (await db()).collection(VR).updateOne({ _id: new ObjectId(id) }, { $set: set });
   await saveSteps(id);
-  const what = [embassy.appRef && `reference ${embassy.appRef}`, embassy.appointmentDate && `appointment ${embassy.appointmentDate}${embassy.appointmentPlace ? ` at ${embassy.appointmentPlace}` : ''}`, embassy.expectedDate && `decision expected ${embassy.expectedDate}`].filter(Boolean).join(', ');
+  const what = [embassy.where && (online ? `on ${embassy.where}` : `at ${embassy.where}`), embassy.appRef && `application ${embassy.appRef}`,
+    embassy.appointmentDate && `appointment ${fmtD(embassy.appointmentDate)}${embassy.appointmentPlace ? ` at ${embassy.appointmentPlace}` : ''}`,
+    embassy.paidDate && `fee paid ${fmtD(embassy.paidDate)}${embassy.payRef ? ` (${embassy.payRef})` : ''}`, embassy.expectedDate && `decision expected ${fmtD(embassy.expectedDate)}`].filter(Boolean).join(', ');
+  const applied = `${online ? 'Applied online' : 'Applied at the embassy'} on ${fmtD(embassy.lodgedDate)}`;
   if (lodge) {
-    await addVRMessage(id, 'system', '', `Lodged with the embassy${embassy.expectedDate ? `; decision expected around ${embassy.expectedDate}` : ''}.`);
+    await addVRMessage(id, 'system', '', `${online ? 'We’ve submitted your application online' : 'We’ve submitted your application to the embassy'} on ${fmtD(embassy.lodgedDate)}${embassy.expectedDate ? `; decision expected around ${fmtD(embassy.expectedDate)}` : ''}.`);
     notifyVR(id, 'lodged');
   }
-  await logActivity('visarequest', id, by, `${lodge ? 'Lodged with the embassy' : 'Embassy details updated'}${what ? `: ${what}` : ''}.`);
-  if (lodge) await syncLead(id, by, 'lodged with the embassy.');
+  await logActivity('visarequest', id, by, `${lodge ? applied : 'Application details updated'}${what ? `: ${what}` : ''}.`);
+  if (lodge) await syncLead(id, by, `${applied.toLowerCase()}.`);
   return toVR(await getVR(id));
 }
 
 /* ---------- the visa file and the outcome ---------- */
 export async function addVisaFile(id: string, form: FormData, by: string) {
   const r = toVR(await getVR(id));
-  if (r.status !== 'process' && r.status !== 'done') throw new HttpError(409, 'Upload the visa once the request is with the embassy.');
+  if (r.status !== 'process' && r.status !== 'done') throw new HttpError(409, 'Upload the visa once the application is submitted.');
   const file = form.get('file'), travellerId = String(form.get('travellerId') || '');
   if (!(file instanceof File) || !file.size) throw new HttpError(400, 'Choose a file.');
   if (!r.travellers.some((t) => t.id === travellerId)) throw new HttpError(400, 'Choose the traveller.');
@@ -191,7 +217,7 @@ export const outcomeSchema = z.object({
 });
 export async function outcomeVR(id: string, x: z.infer<typeof outcomeSchema>, by: string) {
   const r = toVR(await getVR(id));
-  if (r.status !== 'process' && r.status !== 'done') throw new HttpError(409, 'Record outcomes once the request is lodged with the embassy.');
+  if (r.status !== 'process' && r.status !== 'done') throw new HttpError(409, 'Record outcomes once the application is submitted.');
   const t = r.travellers.find((y) => y.id === x.travellerId);
   if (!t) throw new HttpError(400, 'Traveller not found.');
   const d = await db();
@@ -207,7 +233,7 @@ export async function outcomeVR(id: string, x: z.infer<typeof outcomeSchema>, by
   const set: Record<string, unknown> = { outcomes, status: all ? 'done' : 'process' };
   if (all) set.closedAt = new Date();
   await d.collection(VR).updateOne({ _id: new ObjectId(id) }, all ? { $set: set } : { $set: set, $unset: { closedAt: '' } });
-  const text = !x.result ? `Outcome for ${travellerName(t)} removed.` : x.result === 'approved' ? `Visa approved for ${travellerName(t)}${x.visaNo ? ` (no. ${x.visaNo})` : ''}${x.validTo ? `, valid until ${x.validTo}` : ''}.` : `Visa refused for ${travellerName(t)}: ${x.reason}`;
+  const text = !x.result ? `Outcome for ${travellerName(t)} removed.` : x.result === 'approved' ? `Visa approved for ${travellerName(t)}${x.visaNo ? ` (no. ${x.visaNo})` : ''}${x.validTo ? `, valid until ${fmtD(x.validTo)}` : ''}.` : `Visa refused for ${travellerName(t)}: ${x.reason}`;
   await addVRMessage(id, 'system', '', text);
   await logActivity('visarequest', id, by, text);
   if (x.result) notifyVR(id, 'outcome');

@@ -15,7 +15,22 @@ import type { VisaRequest } from './visa';
  * Visa request API. Staff: /api/visas/… (role area “Visa requests”). Portal: /api/portal/visas/… (the signed-in
  * agency's own requests). Served by route files under [a], [a]/[b] and [a]/[b]/[c].
  */
-const DESK = ['accept', 'assign', 'review', 'ask', 'resubmit', 'embassy', 'outcome', 'step', 'note'];
+/**
+ * The same message by WhatsApp to the client's number (individual customer, or the agency's number): sent from the
+ * ERP when WhatsApp is connected and the client wrote in the last 24 hours, otherwise a link that opens WhatsApp
+ * with the message written, for our team to press send.
+ */
+async function viaWhatsApp(id: string, text: string, by: string) {
+  const r = toVR(await getVR(id));
+  const c = ObjectId.isValid(r.contactId) ? await (await db()).collection('contacts').findOne({ _id: new ObjectId(r.contactId) }, { projection: { phone: 1, whatsapp: 1 } }) : null;
+  const { waNumber, waReady, sendText } = await import('./whatsapp');
+  const phone = waNumber(String(c?.whatsapp || c?.phone || ''));
+  if (phone && (await waReady())) {
+    try { await sendText(phone, text, by); return { sent: true, url: '', phone }; } catch { /* outside the 24-hour window: fall back to the link */ }
+  }
+  return { sent: false, url: `https://wa.me/${phone}?text=${encodeURIComponent(text)}`, phone };
+}
+const DESK = ['checklist', 'accept', 'assign', 'review', 'ask', 'resubmit', 'embassy', 'outcome', 'step', 'note'];
 const msgSchema = z.object({ text: z.string().trim().min(1, 'Write a message.').max(4000) });
 
 /** Everything the request page needs: the request, what's missing, the price, and the requirements to show. */
@@ -27,7 +42,7 @@ export async function detail(r0: VisaRequest, portal = false) {
   return {
     request: r, users, problems: check.problems, price: check.price, reqsFor: check.reqsFor, baseReqs: check.baseReqs, approval,
     library: lib.filter((l) => used.has(l.id)),
-    product: p ? { name: p.name, type: p.type, instructions: p.instructions, expressOn: p.expressOn, expressFee: p.expressFee, expressHours: p.expressHours, stayDays: p.stayDays, passportMonths: p.passportMonths, procMin: p.procMin, procMax: p.procMax, conditions: p.conditions, price: p.price } : null,
+    product: p ? { applyName: portal ? '' : p.applyName, applyUrl: portal ? '' : p.applyUrl, name: p.name, type: p.type, instructions: p.instructions, expressOn: p.expressOn, expressFee: p.expressFee, expressHours: p.expressHours, stayDays: p.stayDays, passportMonths: p.passportMonths, procMin: p.procMin, procMax: p.procMax, conditions: p.conditions, price: p.price } : null,
   };
 }
 
@@ -50,9 +65,9 @@ export async function staffGET(req: Request, path: string[]) {
       ws.columns = [['Ref', 11], ['Client', 26], ['Client type', 12], ['Channel', 22], ['Destination', 18], ['Visa', 28], ['Passport', 14], ['Residence', 14], ['Travellers', 34], ['Passport numbers', 22], ['Travel date', 12], ['Return date', 12], ['Express', 8], ['Total USD', 11], ['Status', 22], ['Created', 18], ['Sent', 18], ['Opportunity', 11], ['Prepared by', 18], ['Assigned to', 18], ['Embassy ref', 16], ['Decision expected', 14], ['Outcomes', 40], ['Booking', 11]].map(([header, width]) => ({ header: String(header), width: Number(width) }));
       ws.getRow(1).font = { bold: true };
       const { countryName } = await import('./countries');
-      const { travellerName, VR_STATES } = await import('./visa');
+      const { travellerName, statusText } = await import('./visa');
       for (const r of rows) ws.addRow([r.ref, r.contactName, r.contactType === 'customer' ? 'Individual' : r.contactType, CHANNELS.find(([k]) => k === channelOf(r))?.[1], r.destName, r.productName, countryName(r.passport), countryName(r.residence),
-        r.travellers.map(travellerName).join(', '), r.travellers.map((t) => t.passportNumber).join(', '), r.travelDate, r.returnDate, r.express ? 'yes' : '', r.price?.total ?? '', VR_STATES.find(([k]) => k === r.status)?.[1], r.createdAt.slice(0, 16).replace('T', ' '), r.submittedAt ? r.submittedAt.slice(0, 16).replace('T', ' ') : '', r.leadRef, r.createdBy, r.assignedName, r.embassy.appRef, r.embassy.expectedDate, r.travellers.filter((t) => r.outcomes[t.id]).map((t) => `${travellerName(t)}: ${r.outcomes[t.id].result}`).join('; '), r.bookingRef]);
+        r.travellers.map(travellerName).join(', '), r.travellers.map((t) => t.passportNumber).join(', '), r.travelDate, r.returnDate, r.express ? 'yes' : '', r.price?.total ?? '', statusText(r), r.createdAt.slice(0, 16).replace('T', ' '), r.submittedAt ? r.submittedAt.slice(0, 16).replace('T', ' ') : '', r.leadRef, r.createdBy, r.assignedName, r.embassy.appRef, r.embassy.expectedDate, r.travellers.filter((t) => r.outcomes[t.id]).map((t) => `${travellerName(t)}: ${r.outcomes[t.id].result}`).join('; '), r.bookingRef]);
       return new Response(new Uint8Array(await wb.xlsx.writeBuffer()), { headers: { 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Content-Disposition': `attachment; filename="visa-requests-${new Date().toISOString().slice(0, 10)}.xlsx"`, 'Cache-Control': 'no-store' } });
     } catch (e) { return handle(async () => { throw e; }); }
   }
@@ -97,7 +112,12 @@ export async function staffPOST(req: Request, path: string[]) {
       if (b === 'accept') return detail(await k.acceptVR(id, user, k.acceptSchema.parse(body)));
       if (b === 'assign') return detail(await k.assignVR(id, String(body.userId ?? ''), user.name));
       if (b === 'review') return detail(await k.reviewItem(id, k.reviewSchema.parse(body)));
-      if (b === 'ask') return detail(await k.askVR(id, String(body.text ?? ''), user.name));
+      if (b === 'ask') {
+        const out = await k.askVR(id, String(body.text ?? ''), user.name);
+        const res = await detail(out);
+        return body.via === 'whatsapp' ? { ...res, wa: await viaWhatsApp(id, out.messages.filter((m) => m.side === 'staff').at(-1)?.text ?? '', user.name) } : res;
+      }
+      if (b === 'checklist') return detail(await k.addChecklist(id, user.name));
       if (b === 'resubmit') return detail(await k.resubmitVR(id, user.name, 'staff'));
       if (b === 'embassy') return detail(await k.embassyVR(id, k.embassySchema.parse(body), user.name));
       if (b === 'outcome') return detail(await k.outcomeVR(id, k.outcomeSchema.parse(body), user.name));
@@ -116,8 +136,9 @@ export async function staffPOST(req: Request, path: string[]) {
       await getVR(id);
       await addVRMessage(id, 'staff', user.name, text);
       notifyVR(id, 'staff-message');
-      leadNote(id, user.name, `message to the client: ${text.slice(0, 300)}`);
-      return detail(toVR(await getVR(id)));
+      leadNote(id, user.name, `message to the client${body.via === 'whatsapp' ? ' (WhatsApp)' : ''}: ${text.slice(0, 300)}`);
+      const res = await detail(toVR(await getVR(id)));
+      return body.via === 'whatsapp' ? { ...res, wa: await viaWhatsApp(id, text, user.name) } : res;
     }
     throw new HttpError(404, 'Not found.');
   });

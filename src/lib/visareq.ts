@@ -11,7 +11,7 @@ import { delFiles, fileResponse, putFile } from './filestore';
 import { getDest, getProduct, listGroups, listLibrary, listRules, visaSettings, C } from './visadb';
 import {
   MAX_UPLOAD_MB, MIME, PURPOSES, VR_STATES, answerMap, answerOf, decideDestination, effectiveReqs, evaluateForm, fieldError, groupMap, productBlock, travellerCtx, travellerName,
-  EDITABLE, EMPTY_EMBASSY, VISA_FILE, type VStep, type FormItem, type LibraryReq, type ProductReq, type Rule, type VDoc, type VPriceLine, type VTraveller, type VisaProduct, type VisaRequest,
+  EDITABLE, EMPTY_EMBASSY, VISA_FILE, fmtD, isOnline, overOf, type VStep, type FormItem, type LibraryReq, type ProductReq, type Rule, type VDoc, type VPriceLine, type VTraveller, type VisaProduct, type VisaRequest,
 } from './visa';
 
 /** Visa requests: drafts built by an agency (portal) or by our team for an agency, the agency's optional approval, and submission. */
@@ -204,7 +204,7 @@ export async function checkVR(r: VisaRequest, lib?: Map<string, LibraryReq>): Pr
     const ctx = travellerCtx(r, t, t0);
     const rule = await ruleFor(r, p, ctx.age ?? null);
     if (!rule) problems.push(`${who}: this visa isn’t available for this traveller (passport, residence or age).`);
-    const reqs = effectiveReqs(p, rule?.over ?? null);
+    const reqs = effectiveReqs(p, rule ? overOf(rule, p.id) : null);
     reqsFor[t.id] = reqs;
     const first = evaluateForm(reqs, p.conditions, libMap, ctx, {});
     const res = evaluateForm(reqs, p.conditions, libMap, ctx, { ...answerMap(first.items, t, r) });
@@ -230,7 +230,8 @@ export async function checkVR(r: VisaRequest, lib?: Map<string, LibraryReq>): Pr
     }
     const b2c = r.contactType === 'customer';
     const child = ctx.age != null && ctx.age < p.childAge && (b2c ? p.childPriceB2C != null || p.childPrice != null : p.childPrice != null);
-    const agencyBase = child ? (rule?.over.childPrice ?? p.childPrice ?? p.price) : (rule?.over.price ?? p.price);
+    const ov = rule ? overOf(rule, p.id) : null;
+    const agencyBase = child ? (ov?.childPrice ?? p.childPrice ?? p.price) : (ov?.price ?? p.price);
     const base = b2c ? (child && p.childPriceB2C != null ? p.childPriceB2C : !child && p.priceB2C != null ? p.priceB2C : child ? (p.childPrice ?? p.priceB2C ?? p.price) : agencyBase) : agencyBase;
     const express = r.express && p.expressOn ? p.expressFee : 0;
     lines.push({ travellerId: t.id, name: who, base, child, surcharge: res.surcharge, express, total: base + res.surcharge + express });
@@ -239,7 +240,8 @@ export async function checkVR(r: VisaRequest, lib?: Map<string, LibraryReq>): Pr
     if (it.def.kind === 'document') { if (it.required && !r.docs.some((d) => d.reqKey === it.key && !d.travellerId)) problems.push(`Upload ${it.label} (item ${it.n}, once for the request).`); }
     else { const e = fieldError(it.def, r.answers[it.key] ?? '', it.required); if (e) problems.push(`${it.label} (item ${it.n}): ${e}`); }
   }
-  const baseReqs = effectiveReqs(p, (await ruleFor(r, p, null))?.over ?? null);
+  const br = await ruleFor(r, p, null);
+  const baseReqs = effectiveReqs(p, br ? overOf(br, p.id) : null);
   if (!r.travellers.length) for (const it of evaluateForm(baseReqs, p.conditions, libMap, travellerCtx(r, { id: '', givenName: '', familyName: '', bornOn: '', gender: '', passportNumber: '', passportExpiry: '', answers: {} }, t0), r.answers).items)
     if (it.def.scope === 'request' && it.visible) reqItems.set(it.key, it);
   return { problems: [...new Set(problems)], price: { lines, total: Math.round(lines.reduce((a, l) => a + l.total, 0) * 100) / 100 }, forms, requestItems: [...reqItems.values()], reqsFor, baseReqs };
@@ -388,15 +390,18 @@ export function notifyVR(id: string, ev: VREvent) {
           case 'submitted': return r.source === 'staff' ? portalTo((u, p) => visaPerms(p).visas !== 'none' && (creator(u) || p.scope === 'account'), `Visa request ${r.ref} submitted for you`, [`Our team submitted ${title} for your account. You can follow it in the portal.`])
             : staffTo(`New visa request ${r.ref} from ${r.contactName}`, [`${title}, ${r.travellers.length} traveller(s), ${money(r.price?.total ?? 0)}.`]);
           case 'customer-message': return staffTo(`Message on visa request ${r.ref}`, [`${r.contactName}: ${last}`]);
-          case 'staff-message': return portalTo((u, p) => creator(u) || visaPerms(p).approve === 'yes', `Message on visa request ${r.ref}`, [last]);
+          case 'staff-message': await b2c(`About your visa request ${r.ref}`, [last]);
+            return portalTo((u, p) => creator(u) || visaPerms(p).approve === 'yes', `Message on visa request ${r.ref}`, [last]);
           case 'cancelled': return staffTo(`Visa request ${r.ref} cancelled`, [`${title} from ${r.contactName} was cancelled.`]);
           case 'accepted': return portalTo(followers, `Visa request ${r.ref} accepted`, [`Our visa team accepted ${title} and is reviewing it.`]);
           case 'info-needed': await b2c(`Information needed for your visa request ${r.ref}`, [last, 'Please reply to us by email or WhatsApp.']);
             return portalTo(followers, `Information needed: visa request ${r.ref}`, [last, 'Open the request to update the answers and files, then send it back to us.']);
           case 'resubmitted': return staffTo(`Visa request ${r.ref}: information sent back`, [`${r.contactName} updated ${title} and sent it back.`]);
-          case 'lodged': return portalTo(followers, `Visa request ${r.ref} lodged with the embassy`, [`${title} has been lodged${r.embassy.expectedDate ? `; the decision is expected around ${r.embassy.expectedDate}` : ''}.`]);
+          case 'lodged': { const how = isOnline(r.productType) ? 'online' : 'to the embassy';
+            await b2c(`Your visa application ${r.ref} is submitted`, [`We’ve submitted your ${r.productName} application ${how}${r.embassy.expectedDate ? `; the decision is expected around ${fmtD(r.embassy.expectedDate)}` : ''}.`]);
+            return portalTo(followers, `Visa request ${r.ref}: application submitted ${how}`, [`${title} has been submitted ${how}${r.embassy.expectedDate ? `; the decision is expected around ${fmtD(r.embassy.expectedDate)}` : ''}.`]); }
           case 'outcome': {
-            const lines = r.travellers.filter((t) => r.outcomes[t.id]).map((t) => `${travellerName(t)}: ${r.outcomes[t.id].result === 'approved' ? `approved${r.outcomes[t.id].validTo ? `, valid until ${r.outcomes[t.id].validTo}` : ''}` : `refused (${r.outcomes[t.id].reason})`}`);
+            const lines = r.travellers.filter((t) => r.outcomes[t.id]).map((t) => `${travellerName(t)}: ${r.outcomes[t.id].result === 'approved' ? `approved${r.outcomes[t.id].validTo ? `, valid until ${fmtD(r.outcomes[t.id].validTo)}` : ''}` : `refused (${r.outcomes[t.id].reason})`}`);
             await b2c(`Your visa request ${r.ref}: update`, [...lines, 'We’ll send you the visa documents.']);
             return portalTo((u, p) => followers(u, p) || p.scope === 'account', `Visa request ${r.ref}: decision`, [...lines, 'Approved visas can be downloaded from the request in the portal.']);
           }
