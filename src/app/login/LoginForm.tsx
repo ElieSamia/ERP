@@ -11,6 +11,12 @@ export function LoginForm() {
   const [busy, setBusy] = useState(false);
   const [step, setStep] = useState<'password' | 'code'>('password');
   const [code, setCode] = useState('');
+  const [forgot, setForgot] = useState('');
+  async function sendReset() {
+    if (!email) { setError('Enter your email address first, then select Forgot your password.'); return; }
+    setBusy(true); setError('');
+    try { const r = await api<{ message: string }>('/api/auth/forgot', 'POST', { email }); setForgot(r.message); } catch (err) { setError((err as Error).message); } finally { setBusy(false); }
+  }
   const go = () => { const next = params.get('next'); window.location.href = next && next.startsWith('/') && !next.startsWith('//') ? next : '/'; };
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -52,6 +58,8 @@ export function LoginForm() {
           <label className="fld" htmlFor="password"><span>Password</span><input id="password" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required /></label>
           <button className="btn primary" type="submit" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
         </form>
+        {forgot ? <p className="banner" role="status" style={{ marginTop: 12 }}>{forgot}</p>
+          : <p className="hint" style={{ marginTop: 12 }}><button type="button" className="linkbtn" style={{ padding: 0 }} onClick={sendReset} disabled={busy}>Forgot your password?</button> Enter your email above and we’ll send you a link to choose a new one.</p>}
       </div>
     </div>
   );

@@ -18,5 +18,5 @@ export default async function PortalVisa({ params }: { params: Promise<{ id: str
   if (ctx.side !== 'customer' || !canSeeVR(w, r)) notFound();
   const v = visaPerms(ctx.perms);
   const cancel = v.visas === 'create' && (r.createdById === ctx.userId || ctx.perms.scope === 'account' || v.approve === 'yes');
-  return <VisaRequestEditor initial={await detail(r)} base="/api/portal/visas" mode="portal" can={{ edit: canEditVR(w, r), approve: v.approve === 'yes', cancel }} />;
+  return <VisaRequestEditor initial={await detail(r, true)} base="/api/portal/visas" mode="portal" can={{ edit: canEditVR(w, r), approve: v.approve === 'yes', cancel }} />;
 }
