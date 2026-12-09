@@ -10,6 +10,7 @@ import { FinanceSettings } from '@/components/FinanceSettings';
 import { MailSettings } from '@/components/MailSettings';
 import { DocumentLayouts } from '@/components/DocumentLayouts';
 import { TwoStepPanel } from '@/components/TwoStepPanel';
+import { PasswordPanel } from '@/components/PasswordPanel';
 import { WhatsAppSettings } from '@/components/WhatsAppSettings';
 import { EnquirySettings } from '@/components/EnquirySettings';
 import { EnquirySources } from '@/components/EnquirySources';
@@ -45,7 +46,7 @@ export default async function SettingsPage() {
         ...(isAdmin ? [['documents', 'Document layouts'], ['appearance', 'Appearance'], ...(mail ? [['email', 'Email sending'] as [string, string]] : []), ['enquiries', 'Enquiry sources'], ['form', 'Hosted enquiry form'],
           ['whatsapp', 'WhatsApp Business'], ['social', 'Social media accounts'], ['backups', 'Backups and transfer'], ['users', 'Users'], ['roles', 'Roles'], ['audit', 'Security audit log']] as [string, string][] : [])]} />
       <div className="setmain">
-      <div id="s-signin" className="setanchor"><TwoStepPanel initial={twoStep} /></div>
+      <div id="s-signin" className="setanchor"><PasswordPanel /><TwoStepPanel initial={twoStep} /></div>
       <div id="s-company" className="setanchor"><CompanyForm initial={company} canEdit={isAdmin} /></div>
       <div id="s-pricing" className="setanchor"><PricingForm initial={pricing} canEdit={isAdmin} /></div>
       <div id="s-payments" className="setanchor"><FinanceSettings initial={finance} canEdit={isAdmin} /></div>

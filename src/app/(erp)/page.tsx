@@ -36,7 +36,9 @@ export default async function Home() {
   const weekEnd = new Date(Date.now() + 7 * 864e5).toISOString().slice(0, 10);
   const fuDocs = show('/crm') ? await d.collection('leads').find({ stage: { $nin: ['won', 'lost'] }, followUpDate: { $gt: '', $lte: weekEnd } }).sort({ followUpDate: 1 }).limit(40).toArray() : [];
   const fuNames = new Map((await d.collection('contacts').find({ _id: { $in: fuDocs.map((l) => l.contactId).filter((x) => ObjectId.isValid(String(x))).map((x) => new ObjectId(String(x))) } }, { projection: { name: 1 } }).toArray()).map((c) => [String(c._id), String(c.name)]));
-  const followUps = fuDocs.map((l) => ({ id: String(l._id), title: String(l.title), customer: fuNames.get(String(l.contactId)) ?? '', date: String(l.followUpDate), note: String(l.followUpNote ?? '') }));
+  const leadFus = fuDocs.map((l) => ({ id: String(l._id), title: String(l.title), customer: fuNames.get(String(l.contactId)) ?? '', date: String(l.followUpDate), note: String(l.followUpNote ?? '') }));
+  const visaFus = user && show('/visas') ? await (await import('@/lib/visadesk')).visaFollowUps(user, weekEnd) : [];
+  const followUps = [...leadFus, ...visaFus].sort((a, b) => a.date.localeCompare(b.date));
   const in90 = new Date(Date.now() + 90 * 864e5).toISOString().slice(0, 10);
   const passports = show('/bookings') ? (await d.collection('bookings').find({ status: { $ne: 'cancelled' }, departDate: { $gte: today, $lte: in90 } }).sort({ departDate: 1 }).limit(200).toArray())
     .flatMap((b) => passportIssues(b).map((i) => ({ id: String(b._id), ref: String(b.ref), depart: String(b.departDate), level: i.level, text: i.text })))
@@ -77,7 +79,7 @@ export default async function Home() {
         {show('/contacts') && <Link className="app" href="/contacts"><span className="ico"><Icon name="person" /></span><b>Contacts</b><span>{contacts} customers, agencies and suppliers</span></Link>}
         {show('/settings') && <Link className="app" href="/settings"><span className="ico"><Icon name="gear" /></span><b>Settings</b><span>Company, markups, payments and staff users</span></Link>}
       </div>
-      {(show('/crm') || passports.length > 0) && <FollowUpPane initial={followUps} passports={passports} />}
+      {(show('/crm') || show('/visas') || passports.length > 0) && <FollowUpPane initial={followUps} passports={passports} />}
       </div>
       <div className="homefoot"><span>The clickable prototype stays available at <a href="/prototype.html">/prototype.html</a> as a reference.</span></div>
     </section>

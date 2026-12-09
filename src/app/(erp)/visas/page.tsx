@@ -7,8 +7,9 @@ import { getSession } from '@/lib/auth';
 import { accessFor, can } from '@/lib/roles';
 
 export const dynamic = 'force-dynamic';
+const SHORT: Record<string, string> = { portal: 'B2B portal', staff: 'B2B · our team', b2c: 'B2C' };
 
-/** All visa requests, B2B and B2C, with what's waiting, what came in this month, and the busiest destinations and clients. */
+/** All visa requests, B2B and B2C: what's new, what waits for the client or the embassy, this month, busiest destinations and clients. */
 export default async function VisaDashboard({ searchParams }: { searchParams: Promise<DashFilter> }) {
   const sp = await searchParams;
   const f = sp.f || 'open';
@@ -16,7 +17,7 @@ export default async function VisaDashboard({ searchParams }: { searchParams: Pr
   const me = await getSession();
   const edit = !!me && can(await accessFor(me.sub, me.role), 'visas', 'edit');
   const qs = (x: Partial<DashFilter>) => '?' + new URLSearchParams(Object.entries({ ...sp, f, ...x }).filter(([, v]) => v) as [string, string][]).toString();
-  const filtered = !!(sp.channel || sp.client || sp.dest || sp.from || sp.to || sp.q);
+  const filtered = !!(sp.channel || sp.client || sp.dest || sp.from || sp.to || sp.q || sp.assigned);
   return (
     <>
       <div className="cp">
@@ -27,10 +28,10 @@ export default async function VisaDashboard({ searchParams }: { searchParams: Pr
         </div>
       </div>
       <div className="kpis">
-        <Link className="kpi" href={qs({ f: 'open' })}><span>With us now</span><b>{d.kpi.withUs}</b><span className="muted">submitted, to process</span></Link>
-        <Link className="kpi" href={qs({ f: 'approval' })}><span>Waiting for agency approval</span><b>{d.kpi.approval}</b></Link>
-        <Link className="kpi" href={qs({ f: 'draft' })}><span>Drafts</span><b>{d.kpi.drafts}</b><span className="muted">started, not sent yet</span></Link>
-        <div className="kpi"><span>Submitted this month</span><b>{d.kpi.month} · {money(d.kpi.monthValue)}</b><span className="muted">{d.kpi.monthTravellers} travellers · B2B {d.kpi.b2b} · B2C {d.kpi.b2c}</span></div>
+        <Link className="kpi" href={qs({ f: 'new' })}><span>New, to accept</span><b>{d.kpi.withUs}</b><span className="muted">{d.kpi.approval} waiting for agency approval</span></Link>
+        <Link className="kpi" href={qs({ f: 'review' })}><span>Under review</span><b>{d.kpi.review}</b><span className="muted">{d.kpi.info} waiting for the client’s information</span></Link>
+        <Link className="kpi" href={qs({ f: 'process' })}><span>With the embassy</span><b>{d.kpi.process}</b></Link>
+        <div className="kpi"><span>This month</span><b>{d.kpi.month} sent · {money(d.kpi.monthValue)}</b><span className="muted">{d.kpi.doneMonth} completed, {d.kpi.approvedMonth} visas approved · B2B {d.kpi.b2b} · B2C {d.kpi.b2c}</span></div>
       </div>
       <form className="sheet vfilters" method="get">
         <input type="hidden" name="f" value={f} />
@@ -38,6 +39,7 @@ export default async function VisaDashboard({ searchParams }: { searchParams: Pr
         <label className="fld"><span>Channel</span><select name="channel" defaultValue={sp.channel ?? ''}><option value="">All</option>{CHANNELS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
         <label className="fld"><span>Client</span><select name="client" defaultValue={sp.client ?? ''}><option value="">All</option>{d.clients.map(([id, n]) => <option key={id} value={id}>{n}</option>)}</select></label>
         <label className="fld"><span>Destination</span><select name="dest" defaultValue={sp.dest ?? ''}><option value="">All</option>{d.dests.map(([id, n]) => <option key={id} value={id}>{n}</option>)}</select></label>
+        <label className="fld"><span>Assigned to</span><select name="assigned" defaultValue={sp.assigned ?? ''}><option value="">Anyone</option>{me && <option value={me.sub}>Me</option>}{d.staff.filter(([id]) => id !== me?.sub).map(([id, n]) => <option key={id} value={id}>{n}</option>)}</select></label>
         <label className="fld"><span>Sent from</span><input type="date" name="from" defaultValue={sp.from ?? ''} /></label>
         <label className="fld"><span>to</span><input type="date" name="to" defaultValue={sp.to ?? ''} /></label>
         <div style={{ display: 'flex', gap: 8, alignItems: 'flex-end' }}><button className="btn primary" type="submit">Apply</button>{filtered && <Link className="btn ghost" href={`?f=${f}`}>Clear</Link>}</div>
@@ -48,25 +50,27 @@ export default async function VisaDashboard({ searchParams }: { searchParams: Pr
       </div>
       <div className="chips" style={{ margin: '16px 0 12px' }}>{STATUS_GROUPS.map(([k, l]) => <Link key={k} className={`chip ${f === k ? 'on' : ''}`} href={qs({ f: k })}>{l} ({d.counts[k]})</Link>)}</div>
       {d.rows.length === 0 ? <div className="empty">No visa requests match.</div> : (
-        <div className="table-wrap"><table>
-          <thead><tr><th>Request</th><th>Client</th><th>Channel</th><th>Visa</th><th>Passport · residence</th><th>Travellers</th><th>Travel</th><th className="num">Total</th><th>Status</th><th>Sent</th><th>Opportunity</th></tr></thead>
+        <div className="table-wrap"><table className="vtable">
+          <thead><tr><th>Request</th><th>Client</th><th>Visa</th><th>Travellers</th><th>Travel</th><th className="num">Total</th><th>Status</th></tr></thead>
           <tbody>{d.rows.map((r) => (
             <tr key={r.id}>
-              <td className="nowrap"><Link href={`/visas/requests/${r.id}`}><strong>{r.ref}</strong></Link></td>
-              <td style={{ minWidth: 140 }}><Link href={`/contacts/${r.contactId}`}>{r.contactName}</Link></td>
-              <td className="nowrap"><span className="badge" title={CHANNELS.find(([k]) => k === channelOf(r))?.[1]}>{({ portal: 'B2B portal', staff: 'B2B · our team', b2c: 'B2C' } as Record<string, string>)[channelOf(r)]}</span></td>
-              <td style={{ minWidth: 190 }}>{r.productName} <span className="badge">{VISA_BADGE[r.productType] ?? r.productType}</span><div className="muted" style={{ fontSize: 12.5 }}>{r.destName}{r.express ? ' · express' : ''}</div></td>
-              <td>{countryName(r.passport)} · {countryName(r.residence)}</td>
-              <td>{r.travellers.length ? r.travellers.map((t) => <div key={t.id} style={{ fontSize: 13.5 }}>{travellerName(t)}</div>) : <span className="muted">—</span>}</td>
+              <td className="nowrap"><Link href={`/visas/requests/${r.id}`}><strong>{r.ref}</strong></Link>
+                <div><span className="badge" title={CHANNELS.find(([k]) => k === channelOf(r))?.[1]}>{SHORT[channelOf(r)]}</span></div>
+                <div className="muted" style={{ fontSize: 12 }}>{r.submittedAt && r.status !== 'draft' ? `sent ${fmtDateTime(r.submittedAt)}` : 'not sent'}</div></td>
+              <td><Link href={`/contacts/${r.contactId}`}>{r.contactName}</Link>{r.leadId && <div style={{ fontSize: 12.5 }}><Link className="muted" href={`/crm/${r.leadId}`}>{r.leadRef || 'opportunity'}</Link></div>}</td>
+              <td>{r.productName} <span className="badge">{VISA_BADGE[r.productType] ?? r.productType}</span>
+                <div className="muted" style={{ fontSize: 12.5 }}>{r.destName}{r.express ? ' · express' : ''} · {countryName(r.passport)} passport, living in {countryName(r.residence)}</div></td>
+              <td>{r.travellers.length ? r.travellers.map((t) => <div key={t.id} style={{ fontSize: 13.5 }}>{travellerName(t)}{r.outcomes[t.id] && <span className={`badge ${r.outcomes[t.id].result === 'approved' ? 'b-green' : 'b-red'}`} style={{ marginLeft: 4 }}>{r.outcomes[t.id].result === 'approved' ? '✓' : '✗'}</span>}</div>) : <span className="muted">—</span>}</td>
               <td className="nowrap">{r.travelDate ? fmtDate(r.travelDate) : ''}{r.returnDate ? <div className="muted" style={{ fontSize: 12.5 }}>to {fmtDate(r.returnDate)}</div> : null}</td>
               <td className="num nowrap">{r.price ? money(r.price.total) : ''}</td>
-              <td><span className={`badge ${VR_BADGE[r.status]}`}>{VR_STATES.find(([k]) => k === r.status)?.[1]}</span>{r.approval?.skipped && <div className="muted" style={{ fontSize: 12 }}>approval skipped</div>}</td>
-              <td className="nowrap">{r.submittedAt && r.status !== 'draft' ? fmtDateTime(r.submittedAt) : <span className="muted">not sent</span>}</td>
-              <td className="nowrap">{r.leadId ? <Link href={`/crm/${r.leadId}`}>{r.leadRef || 'Open'}</Link> : ''}</td>
+              <td><span className={`badge ${VR_BADGE[r.status]}`}>{VR_STATES.find(([k]) => k === r.status)?.[1]}</span>
+                {r.assignedName && <div className="muted" style={{ fontSize: 12 }}>{r.assignedName}</div>}
+                {r.status === 'process' && r.embassy.expectedDate && <div className="muted" style={{ fontSize: 12 }}>decision ~{fmtDate(r.embassy.expectedDate)}</div>}
+                {r.approval?.skipped && <div className="muted" style={{ fontSize: 12 }}>approval skipped</div>}</td>
             </tr>))}
           </tbody></table></div>
       )}
-      <p className="hint">Processing and delivering visas comes with the visa desk (build 11.2). Each request sent to us also appears in the CRM as an opportunity (source “Visa request”).</p>
+      <p className="hint">Each request sent to us also appears in the CRM as an opportunity (source “Visa request”), moving to Qualified when accepted and Won or Lost when completed.</p>
     </>
   );
 }
