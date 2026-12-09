@@ -7,7 +7,7 @@ import { visaPerms } from './constants';
 import { getProduct, listLibrary } from './visadb';
 import {
   VR, addVRDoc, addVRMessage, approvalSchema, canEditVR, canSeeVR, cancelVR, checkVR, createSchema, createVR, decideVR, editSchema, editVR, eligible,
-  getApproval, getVR, leadNote, notifyVR, openVRDoc, portalVisaList, removeVRDoc, setApproval, startSchema, submitSchema, submitVR, toVR, type PortalWho,
+  forPortal, getApproval, getVR, leadNote, notifyVR, openVRDoc, portalVisaList, removeVRDoc, setApproval, startSchema, submitSchema, submitVR, toVR, type PortalWho,
 } from './visareq';
 import type { VisaRequest } from './visa';
 
@@ -15,14 +15,17 @@ import type { VisaRequest } from './visa';
  * Visa request API. Staff: /api/visas/… (role area “Visa requests”). Portal: /api/portal/visas/… (the signed-in
  * agency's own requests). Served by route files under [a], [a]/[b] and [a]/[b]/[c].
  */
+const DESK = ['accept', 'assign', 'review', 'ask', 'resubmit', 'embassy', 'outcome', 'step', 'note'];
 const msgSchema = z.object({ text: z.string().trim().min(1, 'Write a message.').max(4000) });
 
 /** Everything the request page needs: the request, what's missing, the price, and the requirements to show. */
-export async function detail(r: VisaRequest) {
+export async function detail(r0: VisaRequest, portal = false) {
+  const r = portal ? forPortal(r0) : r0;
   const [check, lib, p, approval] = await Promise.all([checkVR(r), listLibrary(), getProduct(r.productId).catch(() => null), getApproval(r.contactId)]);
+  const users = portal ? [] : (await (await db()).collection('users').find({ active: true }, { projection: { name: 1 } }).sort({ name: 1 }).toArray()).map((u) => ({ id: String(u._id), name: String(u.name) }));
   const used = new Set([...Object.values(check.reqsFor).flat(), ...check.baseReqs].map((x) => x.reqId).filter(Boolean));
   return {
-    request: r, problems: check.problems, price: check.price, reqsFor: check.reqsFor, baseReqs: check.baseReqs, approval,
+    request: r, users, problems: check.problems, price: check.price, reqsFor: check.reqsFor, baseReqs: check.baseReqs, approval,
     library: lib.filter((l) => used.has(l.id)),
     product: p ? { name: p.name, type: p.type, instructions: p.instructions, expressOn: p.expressOn, expressFee: p.expressFee, expressHours: p.expressHours, stayDays: p.stayDays, passportMonths: p.passportMonths, procMin: p.procMin, procMax: p.procMax, conditions: p.conditions, price: p.price } : null,
   };
@@ -44,12 +47,12 @@ export async function staffGET(req: Request, path: string[]) {
       const ExcelJS = (await import('exceljs')).default;
       const wb = new ExcelJS.Workbook();
       const ws = wb.addWorksheet('Visa requests', { views: [{ state: 'frozen', ySplit: 1 }] });
-      ws.columns = [['Ref', 11], ['Client', 26], ['Client type', 12], ['Channel', 22], ['Destination', 18], ['Visa', 28], ['Passport', 14], ['Residence', 14], ['Travellers', 34], ['Passport numbers', 22], ['Travel date', 12], ['Return date', 12], ['Express', 8], ['Total USD', 11], ['Status', 22], ['Created', 18], ['Sent', 18], ['Opportunity', 11], ['Prepared by', 18]].map(([header, width]) => ({ header: String(header), width: Number(width) }));
+      ws.columns = [['Ref', 11], ['Client', 26], ['Client type', 12], ['Channel', 22], ['Destination', 18], ['Visa', 28], ['Passport', 14], ['Residence', 14], ['Travellers', 34], ['Passport numbers', 22], ['Travel date', 12], ['Return date', 12], ['Express', 8], ['Total USD', 11], ['Status', 22], ['Created', 18], ['Sent', 18], ['Opportunity', 11], ['Prepared by', 18], ['Assigned to', 18], ['Embassy ref', 16], ['Decision expected', 14], ['Outcomes', 40], ['Booking', 11]].map(([header, width]) => ({ header: String(header), width: Number(width) }));
       ws.getRow(1).font = { bold: true };
       const { countryName } = await import('./countries');
       const { travellerName, VR_STATES } = await import('./visa');
       for (const r of rows) ws.addRow([r.ref, r.contactName, r.contactType === 'customer' ? 'Individual' : r.contactType, CHANNELS.find(([k]) => k === channelOf(r))?.[1], r.destName, r.productName, countryName(r.passport), countryName(r.residence),
-        r.travellers.map(travellerName).join(', '), r.travellers.map((t) => t.passportNumber).join(', '), r.travelDate, r.returnDate, r.express ? 'yes' : '', r.price?.total ?? '', VR_STATES.find(([k]) => k === r.status)?.[1], r.createdAt.slice(0, 16).replace('T', ' '), r.submittedAt ? r.submittedAt.slice(0, 16).replace('T', ' ') : '', r.leadRef, r.createdBy]);
+        r.travellers.map(travellerName).join(', '), r.travellers.map((t) => t.passportNumber).join(', '), r.travelDate, r.returnDate, r.express ? 'yes' : '', r.price?.total ?? '', VR_STATES.find(([k]) => k === r.status)?.[1], r.createdAt.slice(0, 16).replace('T', ' '), r.submittedAt ? r.submittedAt.slice(0, 16).replace('T', ' ') : '', r.leadRef, r.createdBy, r.assignedName, r.embassy.appRef, r.embassy.expectedDate, r.travellers.filter((t) => r.outcomes[t.id]).map((t) => `${travellerName(t)}: ${r.outcomes[t.id].result}`).join('; '), r.bookingRef]);
       return new Response(new Uint8Array(await wb.xlsx.writeBuffer()), { headers: { 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Content-Disposition': `attachment; filename="visa-requests-${new Date().toISOString().slice(0, 10)}.xlsx"`, 'Cache-Control': 'no-store' } });
     } catch (e) { return handle(async () => { throw e; }); }
   }
@@ -83,7 +86,24 @@ export async function staffPOST(req: Request, path: string[]) {
       const { readForm } = await import('./attachments');
       return detail(await addVRDoc(id, await readForm(req), user.name, false));
     }
+    if (a === 'requests' && id && b === 'visa-file') {
+      const { readForm } = await import('./attachments');
+      const { addVisaFile } = await import('./visadesk');
+      return detail(await addVisaFile(id, await readForm(req), user.name));
+    }
     const body = await req.json().catch(() => ({}));
+    if (a === 'requests' && id && b && DESK.includes(b)) {
+      const k = await import('./visadesk');
+      if (b === 'accept') return detail(await k.acceptVR(id, user, k.acceptSchema.parse(body)));
+      if (b === 'assign') return detail(await k.assignVR(id, String(body.userId ?? ''), user.name));
+      if (b === 'review') return detail(await k.reviewItem(id, k.reviewSchema.parse(body)));
+      if (b === 'ask') return detail(await k.askVR(id, String(body.text ?? ''), user.name));
+      if (b === 'resubmit') return detail(await k.resubmitVR(id, user.name, 'staff'));
+      if (b === 'embassy') return detail(await k.embassyVR(id, k.embassySchema.parse(body), user.name));
+      if (b === 'outcome') return detail(await k.outcomeVR(id, k.outcomeSchema.parse(body), user.name));
+      if (b === 'step') return detail(await k.stepVR(id, String(body.stepId ?? ''), !!body.done, user.name));
+      if (b === 'note') { const { text } = msgSchema.parse(body); return detail(await k.noteVR(id, text, user.name)); }
+    }
     if (a === 'eligible') return eligible(await clientOf(body.contactId), startSchema.parse(body));
     if (a === 'requests' && !id) {
       const contactId = await clientOf(body.contactId);
@@ -122,6 +142,7 @@ export async function staffDELETE(_req: Request, path: string[]) {
 }
 
 /* ---------------- portal ---------------- */
+const pdetail = (r: VisaRequest) => detail(r, true);
 async function who(): Promise<PortalWho> {
   const ctx = await requirePortal();
   if (ctx.side !== 'customer' || visaPerms(ctx.perms).visas === 'none') throw new HttpError(403, 'Your access doesn’t include visa requests. Ask your account admin.');
@@ -142,7 +163,7 @@ export async function portalGET(req: Request, path: string[]) {
   return handle(async () => {
     const w = await who();
     if (a === 'requests' && !id) return portalVisaList(w);
-    if (a === 'requests' && id) return detail(await mine(w, id));
+    if (a === 'requests' && id) return pdetail(await mine(w, id));
     if (a === 'approval') return getApproval(w.contactId);
     throw new HttpError(404, 'Not found.');
   });
@@ -155,7 +176,7 @@ export async function portalPOST(req: Request, path: string[]) {
     if (a === 'requests' && id && b === 'files') {
       await mine(w, id, true);
       const { readForm } = await import('./attachments');
-      return detail(await addVRDoc(id, await readForm(req), w.name, true));
+      return pdetail(await addVRDoc(id, await readForm(req), w.name, true));
     }
     const body = await req.json().catch(() => ({}));
     if (a === 'eligible') { if (!create) throw new HttpError(403, 'Your access doesn’t include sending visa requests.'); return eligible(w.contactId, startSchema.parse(body)); }
@@ -163,12 +184,13 @@ export async function portalPOST(req: Request, path: string[]) {
       if (!create) throw new HttpError(403, 'Your access doesn’t include sending visa requests.');
       return { id: await createVR(w.contactId, createSchema.parse(body), { source: 'portal', id: w.userId, name: w.name }) };
     }
-    if (a === 'requests' && id && b === 'submit') { await mine(w, id, true); return detail(await submitVR(id, { kind: 'portal', who: w }, { reason: '' })); }
-    if (a === 'requests' && id && (b === 'approve' || b === 'reject')) { await mine(w, id); return detail(await decideVR(id, w, b === 'approve', String(body.reason ?? ''))); }
+    if (a === 'requests' && id && b === 'submit') { await mine(w, id, true); return pdetail(await submitVR(id, { kind: 'portal', who: w }, { reason: '' })); }
+    if (a === 'requests' && id && b === 'resubmit') { await mine(w, id, true); const { resubmitVR } = await import('./visadesk'); return pdetail(await resubmitVR(id, `${w.name}, ${w.contactName}`, 'customer')); }
+    if (a === 'requests' && id && (b === 'approve' || b === 'reject')) { await mine(w, id); return pdetail(await decideVR(id, w, b === 'approve', String(body.reason ?? ''))); }
     if (a === 'requests' && id && b === 'cancel') {
       const r = await mine(w, id);
       if (!create || (r.createdById !== w.userId && w.perms.scope !== 'account' && visaPerms(w.perms).approve !== 'yes')) throw new HttpError(403, 'Your access doesn’t include cancelling this request.');
-      return detail(await cancelVR(id, w.name, 'customer'));
+      return pdetail(await cancelVR(id, w.name, 'customer'));
     }
     if (a === 'requests' && id && b === 'message') {
       await mine(w, id);
@@ -176,7 +198,7 @@ export async function portalPOST(req: Request, path: string[]) {
       await addVRMessage(id, 'customer', w.name, text);
       notifyVR(id, 'customer-message');
       leadNote(id, `${w.name}, ${w.contactName}`, `message from the agency: ${text.slice(0, 300)}`);
-      return detail(toVR(await getVR(id)));
+      return pdetail(toVR(await getVR(id)));
     }
     if (a === 'approval') {
       const { getPortalCtx } = await import('./portal');
@@ -191,7 +213,7 @@ export async function portalPATCH(req: Request, path: string[]) {
   return handle(async () => {
     const w = await who();
     const [a, id] = path;
-    if (a === 'requests' && id) { await mine(w, id, true); return detail(await editVR(id, editSchema.parse(await req.json().catch(() => ({}))), w.name)); }
+    if (a === 'requests' && id) { await mine(w, id, true); return pdetail(await editVR(id, editSchema.parse(await req.json().catch(() => ({}))), w.name)); }
     throw new HttpError(404, 'Not found.');
   });
 }
@@ -199,8 +221,10 @@ export async function portalDELETE(_req: Request, path: string[]) {
   return handle(async () => {
     const w = await who();
     const [a, id, docId] = path;
-    if (a === 'files' && id && docId) { await mine(w, id, true); return detail(await removeVRDoc(id, docId)); }
+    if (a === 'files' && id && docId) { await mine(w, id, true); return pdetail(await removeVRDoc(id, docId)); }
     throw new HttpError(404, 'Not found.');
   });
 }
+
+
 export type VRDetail = Awaited<ReturnType<typeof detail>>;

@@ -2,11 +2,11 @@ import { db } from './db';
 import { getFinance } from './finance';
 import { addDays, docTotals, money, todayISO, billDueDate } from './constants';
 
-export type CalKind = 'trip' | 'service' | 'due' | 'bill' | 'lead' | 'followup' | 'quote' | 'reminder' | 'deadline' | 'passport';
+export type CalKind = 'trip' | 'service' | 'due' | 'bill' | 'lead' | 'followup' | 'quote' | 'reminder' | 'deadline' | 'passport' | 'visa';
 export type CalEvent = { id: string; date: string; time?: string; kind: CalKind; title: string; sub: string; href?: string; late?: boolean; done?: boolean; note?: string };
 export const CAL_KINDS: [CalKind, string][] = [
   ['trip', 'Departures and returns'], ['service', 'Services'], ['due', 'Customer payments due'], ['bill', 'Supplier payments due'],
-  ['lead', 'Opportunities'], ['followup', 'Follow-ups'], ['quote', 'Quotes expiring'], ['deadline', 'Provider deadlines'], ['passport', 'Passport warnings'], ['reminder', 'Reminders'],
+  ['lead', 'Opportunities'], ['followup', 'Follow-ups'], ['quote', 'Quotes expiring'], ['deadline', 'Provider deadlines'], ['passport', 'Passport warnings'], ['visa', 'Visa steps and appointments'], ['reminder', 'Reminders'],
 ];
 
 /**
@@ -82,6 +82,15 @@ export async function calendarEvents(from: string, to: string): Promise<CalEvent
 
   for (const r of await d.collection('requests').find({ status: 'quoted', 'quote.validUntil': { $gte: from, $lte: to } }).toArray()) {
     ev.push({ id: `rq-${r._id}`, date: r.quote.validUntil, kind: 'quote', title: `Quote expires: ${r.ref}`, sub: `${r.title || ''}, ${money(Number(r.quote.amount) || 0)}`, href: `/b2b/requests/${r._id}`, late: r.quote.validUntil < today });
+  }
+
+  for (const v of await d.collection('visaRequests').find({ status: { $in: ['review', 'info', 'process'] } }).toArray()) {
+    const href = `/visas/requests/${v._id}`;
+    for (const s of (v.steps as { id: string; title: string; due: string; done: boolean; followUp: boolean; userName: string }[]) ?? []) {
+      if (s.followUp && !s.done && inRange(s.due)) ev.push({ id: `vs-${v._id}-${s.id}`, date: s.due, kind: 'visa', title: `${s.title}`, sub: `${v.ref} · ${v.contactName}${s.userName ? ` · ${s.userName}` : ''}`, href, late: s.due < today });
+    }
+    if (inRange(v.embassy?.appointmentDate)) ev.push({ id: `va-${v._id}`, date: v.embassy.appointmentDate, kind: 'visa', title: `Embassy appointment: ${v.ref}`, sub: `${v.contactName}${v.embassy.appointmentPlace ? ` · ${v.embassy.appointmentPlace}` : ''}`, href });
+    if (inRange(v.embassy?.expectedDate) && v.status === 'process') ev.push({ id: `ve-${v._id}`, date: v.embassy.expectedDate, kind: 'visa', title: `Visa decision expected: ${v.ref}`, sub: `${v.productName} · ${v.contactName}`, href, late: v.embassy.expectedDate < today });
   }
 
   for (const m of await d.collection('reminders').find({ date: { $gte: from, $lte: to } }).toArray()) {

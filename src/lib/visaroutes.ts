@@ -217,7 +217,7 @@ export async function visaPOST(req: Request, path: string[]) {
       return testEligibility(x, { agencyId: x.agencyId || undefined, travelDate: x.travelDate || undefined });
     }
     if (a === 'settings') {
-      const x = z.object({ blocked: z.array(country).max(300).optional(), gridPassports: z.array(country).max(300).optional(), defaultResidence: country.optional() }).parse(body);
+      const x = z.object({ blocked: z.array(country).max(300).optional(), gridPassports: z.array(country).max(300).optional(), defaultResidence: country.optional(), retentionDays: z.coerce.number().int().min(0).max(3650).optional() }).parse(body);
       const before = await visaSettings();
       await saveVisaSettings(x);
       if (x.blocked) {

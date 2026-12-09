@@ -183,7 +183,7 @@ export function offersFor(o: DestOutcome, products: VisaProduct[], opt: Paramete
 
 /* ------------------------------------------------------------------ the form ------------------------------------------------------------------ */
 export type FormCtx = { age?: number | null; gender?: string; nationality?: string; residence?: string; purpose?: string; stayDays?: number | null; travellers?: number | null; daysToTravel?: number | null };
-export type FormItem = { key: string; def: ReqDef; required: boolean; visible: boolean; section: string; label: string; help: string };
+export type FormItem = { key: string; def: ReqDef; required: boolean; visible: boolean; section: string; label: string; help: string; /** Position in the product's list, 1… */ n: number };
 export type FormResult = { items: FormItem[]; surcharge: number; warnings: string[]; blocks: string[] };
 
 /** The requirement as the agency sees it on this product: library definition, then the product's own wording and checks. */
@@ -212,9 +212,9 @@ export function conditionMet(c: Condition, ctx: FormCtx, answers: Record<string,
   return c.join === 'or' ? c.when.some((w) => test(w, ctx, answers)) : c.when.every((w) => test(w, ctx, answers));
 }
 export function evaluateForm(reqs: ProductReq[], conditions: Condition[], lib: Map<string, LibraryReq>, ctx: FormCtx, answers: Record<string, string> = {}): FormResult {
-  const items: FormItem[] = reqs.flatMap((r) => {
+  const items: FormItem[] = reqs.flatMap((r, i) => {
     const def = resolveReq(r, lib);
-    return def ? [{ key: r.key, def, required: r.required, visible: !r.hidden, section: r.section || 'Other', label: r.label || def.name, help: r.help || def.help }] : [];
+    return def ? [{ key: r.key, def, required: r.required, visible: !r.hidden, section: r.section || 'Other', label: r.label || def.name, help: r.help || def.help, n: i + 1 }] : [];
   });
   const by = new Map(items.map((i) => [i.key, i]));
   const out: FormResult = { items, surcharge: 0, warnings: [], blocks: [] };
@@ -288,9 +288,19 @@ export function describeCond(c: RuleCond, groups: Group[]) {
 }
 
 /* ------------------------------------------------------------------ requests (11.1) ------------------------------------------------------------------ */
-export const VR_STATES = [['draft', 'Draft'], ['approval', 'Waiting for agency approval'], ['submitted', 'Submitted'], ['cancelled', 'Cancelled']] as const;
+export const VR_STATES = [
+  ['draft', 'Draft'], ['approval', 'Waiting for agency approval'], ['submitted', 'Submitted'], ['review', 'Under review'], ['info', 'Information needed'],
+  ['process', 'With the embassy'], ['done', 'Completed'], ['cancelled', 'Cancelled'],
+] as const;
 export type VRStatus = (typeof VR_STATES)[number][0];
-export const VR_BADGE: Record<string, string> = { draft: '', approval: 'b-amber', submitted: 'b-accent', cancelled: 'b-red' };
+export const VR_BADGE: Record<string, string> = { draft: '', approval: 'b-amber', submitted: 'b-accent', review: 'b-accent', info: 'b-amber', process: 'b-accent', done: 'b-green', cancelled: 'b-red' };
+/** Statuses in which the client can still change answers and files (a draft, or when we asked for information). */
+export const EDITABLE: string[] = ['draft', 'info'];
+export const VISA_FILE = '__visa';
+export type VOutcome = { result: 'approved' | 'refused'; visaNo: string; validFrom: string; validTo: string; reason: string; at: string; by: string };
+export type VStep = { id: string; title: string; dueKind: string; days: number; due: string; userId: string; userName: string; roleId: string; followUp: boolean; done: boolean; doneAt: string; doneBy: string };
+export type VEmbassy = { appRef: string; appointmentDate: string; appointmentPlace: string; lodgedDate: string; expectedDate: string };
+export const EMPTY_EMBASSY: VEmbassy = { appRef: '', appointmentDate: '', appointmentPlace: '', lodgedDate: '', expectedDate: '' };
 export type VTraveller = { id: string; givenName: string; familyName: string; bornOn: string; gender: string; passportNumber: string; passportExpiry: string; answers: Record<string, string> };
 export type VDoc = { id: string; reqKey: string; travellerId: string; name: string; size: number; type: string; at: string; by: string; fromPortal?: boolean };
 export type VMessage = { at: string; by: string; side: 'customer' | 'staff' | 'system'; text: string };
@@ -303,7 +313,11 @@ export type VisaRequest = {
   express: boolean; travelDate: string; returnDate: string; travellers: VTraveller[]; answers: Record<string, string>; docs: VDoc[];
   status: VRStatus; approval: { by: string; at: string; skipped?: boolean; reason?: string } | null; rejected: { by: string; at: string; reason: string } | null;
   messages: VMessage[]; price: { lines: VPriceLine[]; total: number } | null; createdAt: string; submittedAt: string;
+  /* The visa desk (11.2). Steps, internal notes, booking and invoice are never sent to the portal. */
+  assignedId: string; assignedName: string; acceptedAt: string; review: Record<string, { state: 'ok' | 'fix'; note: string }>;
+  embassy: VEmbassy; outcomes: Record<string, VOutcome>; steps: VStep[]; notes: VMessage[]; bookingId: string; bookingRef: string; invoiceId: string; closedAt: string; purgedAt: string;
 };
+export const reviewKey = (travellerId: string, reqKey: string) => `${travellerId || 'request'}|${reqKey}`;
 export const blankTraveller = (): VTraveller => ({ id: uid(), givenName: '', familyName: '', bornOn: '', gender: '', passportNumber: '', passportExpiry: '', answers: {} });
 export const travellerName = (t: VTraveller) => `${t.givenName} ${t.familyName}`.trim() || 'New traveller';
 /** Profile fields a requirement can fill from; nationality is the request's passport. */

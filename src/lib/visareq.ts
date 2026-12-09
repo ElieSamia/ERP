@@ -11,7 +11,7 @@ import { delFiles, fileResponse, putFile } from './filestore';
 import { getDest, getProduct, listGroups, listLibrary, listRules, visaSettings, C } from './visadb';
 import {
   MAX_UPLOAD_MB, MIME, PURPOSES, VR_STATES, answerMap, answerOf, decideDestination, effectiveReqs, evaluateForm, fieldError, groupMap, productBlock, travellerCtx, travellerName,
-  type FormItem, type LibraryReq, type ProductReq, type Rule, type VDoc, type VPriceLine, type VTraveller, type VisaProduct, type VisaRequest,
+  EDITABLE, EMPTY_EMBASSY, VISA_FILE, type VStep, type FormItem, type LibraryReq, type ProductReq, type Rule, type VDoc, type VPriceLine, type VTraveller, type VisaProduct, type VisaRequest,
 } from './visa';
 
 /** Visa requests: drafts built by an agency (portal) or by our team for an agency, the agency's optional approval, and submission. */
@@ -30,6 +30,10 @@ export function toVR(r: WithId<Document>): VisaRequest {
     docs: ((r.docs as Stored[]) ?? []).map(({ pathname: _p, ...d }) => { void _p; return d; }), status: r.status, approval: r.approval ?? null, rejected: r.rejected ?? null,
     messages: ((r.messages as { at: unknown; by: string; side: 'customer' | 'staff' | 'system'; text: string }[]) ?? []).map((m) => ({ ...m, at: iso(m.at) })),
     price: r.price ?? null, createdAt: iso(r.createdAt), submittedAt: iso(r.submittedAt ?? ''),
+    assignedId: String(r.assignedId ?? ''), assignedName: String(r.assignedName ?? ''), acceptedAt: iso(r.acceptedAt ?? ''), review: r.review ?? {},
+    embassy: { ...EMPTY_EMBASSY, ...(r.embassy ?? {}) }, outcomes: r.outcomes ?? {}, steps: (r.steps as VStep[]) ?? [],
+    notes: ((r.notes as { at: unknown; by: string; side: 'staff'; text: string }[]) ?? []).map((m) => ({ ...m, at: iso(m.at) })),
+    bookingId: String(r.bookingId ?? ''), bookingRef: String(r.bookingRef ?? ''), invoiceId: String(r.invoiceId ?? ''), closedAt: iso(r.closedAt ?? ''), purgedAt: iso(r.purgedAt ?? ''),
   };
 }
 export async function getVR(id: string) {
@@ -46,19 +50,22 @@ export async function addVRMessage(id: string, side: 'customer' | 'staff' | 'sys
   await (await db()).collection(VR).updateOne({ _id: new ObjectId(id) }, { $push: { messages: { at: new Date(), by, side, text } } } as never);
 }
 
+/** What the agency sees: no internal steps, notes, booking or invoice links. */
+export const forPortal = (r: VisaRequest): VisaRequest => ({ ...r, steps: [], notes: [], bookingId: '', bookingRef: '', invoiceId: '', assignedId: '' });
+
 /* ---------- who may do what in the portal ---------- */
 export type PortalWho = { userId: string; name: string; contactId: string; contactName: string; perms: Perms };
 export const canSeeVR = (w: PortalWho, r: VisaRequest) => {
   const v = visaPerms(w.perms);
   return r.contactId === w.contactId && v.visas !== 'none' && (w.perms.scope === 'account' || v.approve === 'yes' || r.createdById === w.userId);
 };
-export const canEditVR = (w: PortalWho, r: VisaRequest) => canSeeVR(w, r) && visaPerms(w.perms).visas === 'create' && r.status === 'draft';
+export const canEditVR = (w: PortalWho, r: VisaRequest) => canSeeVR(w, r) && visaPerms(w.perms).visas === 'create' && EDITABLE.includes(r.status);
 export async function portalVisaList(w: PortalWho) {
   const v = visaPerms(w.perms);
   if (v.visas === 'none') return [];
   const f: Record<string, unknown> = { contactId: w.contactId };
   if (w.perms.scope === 'own' && v.approve !== 'yes') f.createdById = w.userId;
-  return (await (await db()).collection(VR).find(f).sort({ createdAt: -1 }).limit(500).toArray()).map(toVR);
+  return (await (await db()).collection(VR).find(f).sort({ createdAt: -1 }).limit(500).toArray()).map((x) => forPortal(toVR(x)));
 }
 
 /* ---------- the agency's approval setting ---------- */
@@ -156,7 +163,13 @@ export const editSchema = z.object({
 }).refine((x) => !x.returnDate || !x.travelDate || x.returnDate >= x.travelDate, { message: 'The return date is before the travel date.', path: ['returnDate'] });
 export async function editVR(id: string, x: z.infer<typeof editSchema>, by: string) {
   const r = await getVR(id);
-  if (r.status !== 'draft') throw new HttpError(409, 'Only a draft can be changed.');
+  if (!EDITABLE.includes(r.status)) throw new HttpError(409, 'Only a draft, or a request we asked information for, can be changed.');
+  if (r.status === 'info') {
+    // Answering our questions: same travellers, same options; the price and invoice stay as accepted.
+    const before = ((r.travellers as VTraveller[]) ?? []).map((t) => t.id).sort().join();
+    if (x.travellers.map((t) => t.id).sort().join() !== before) throw new HttpError(409, 'Travellers can’t be added or removed once the request is with us. Send us a message.');
+    x.express = !!r.express; x.travelDate = String(r.travelDate ?? ''); x.returnDate = String(r.returnDate ?? '');
+  }
   if (x.express) { const p = await getProduct(String(r.productId)).catch(() => null); if (!p?.expressOn) x.express = false; }
   const keep = new Set(x.travellers.map((t) => t.id));
   const gone = ((r.docs as Stored[]) ?? []).filter((d) => d.travellerId && !keep.has(d.travellerId));
@@ -209,10 +222,10 @@ export async function checkVR(r: VisaRequest, lib?: Map<string, LibraryReq>): Pr
     for (const it of res.items.filter((i) => i.visible)) {
       if (it.def.scope === 'request') { const prev = reqItems.get(it.key); reqItems.set(it.key, prev ? { ...prev, required: prev.required || it.required } : it); continue; }
       if (it.def.kind === 'document') {
-        if (it.required && !r.docs.some((d) => d.reqKey === it.key && d.travellerId === t.id)) problems.push(`${who}: upload ${it.label}.`);
+        if (it.required && !r.docs.some((d) => d.reqKey === it.key && d.travellerId === t.id)) problems.push(`${who}: upload ${it.label} (item ${it.n}).`);
       } else if (!(it.def.profileField && (it.def.profileField === 'nationality' || ['givenName', 'familyName', 'bornOn', 'passportNumber', 'passportExpiry'].includes(it.def.profileField)))) {
         const e = fieldError(it.def, answerOf(it, t, r), it.required);
-        if (e) problems.push(`${who}: ${it.label}: ${e}`);
+        if (e) problems.push(`${who}: ${it.label} (item ${it.n}): ${e}`);
       }
     }
     const b2c = r.contactType === 'customer';
@@ -223,8 +236,8 @@ export async function checkVR(r: VisaRequest, lib?: Map<string, LibraryReq>): Pr
     lines.push({ travellerId: t.id, name: who, base, child, surcharge: res.surcharge, express, total: base + res.surcharge + express });
   }
   for (const it of reqItems.values()) {
-    if (it.def.kind === 'document') { if (it.required && !r.docs.some((d) => d.reqKey === it.key && !d.travellerId)) problems.push(`Upload ${it.label} (once for the request).`); }
-    else { const e = fieldError(it.def, r.answers[it.key] ?? '', it.required); if (e) problems.push(`${it.label}: ${e}`); }
+    if (it.def.kind === 'document') { if (it.required && !r.docs.some((d) => d.reqKey === it.key && !d.travellerId)) problems.push(`Upload ${it.label} (item ${it.n}, once for the request).`); }
+    else { const e = fieldError(it.def, r.answers[it.key] ?? '', it.required); if (e) problems.push(`${it.label} (item ${it.n}): ${e}`); }
   }
   const baseReqs = effectiveReqs(p, (await ruleFor(r, p, null))?.over ?? null);
   if (!r.travellers.length) for (const it of evaluateForm(baseReqs, p.conditions, libMap, travellerCtx(r, { id: '', givenName: '', familyName: '', bornOn: '', gender: '', passportNumber: '', passportExpiry: '', answers: {} }, t0), r.answers).items)
@@ -235,7 +248,7 @@ export async function checkVR(r: VisaRequest, lib?: Map<string, LibraryReq>): Pr
 /* ---------- files ---------- */
 export async function addVRDoc(id: string, form: FormData, by: string, fromPortal: boolean) {
   const r = toVR(await getVR(id));
-  if (r.status !== 'draft') throw new HttpError(409, 'Files can be added while the request is a draft.');
+  if (!EDITABLE.includes(r.status)) throw new HttpError(409, 'Files can be added while the request is a draft, or when we asked for information.');
   const file = form.get('file'), reqKey = String(form.get('reqKey') || ''), travellerId = String(form.get('travellerId') || '');
   if (!(file instanceof File) || !file.size) throw new HttpError(400, 'Choose a file.');
   if (travellerId && !r.travellers.some((t) => t.id === travellerId)) throw new HttpError(400, 'Save the traveller first, then upload their documents.');
@@ -258,9 +271,9 @@ export async function addVRDoc(id: string, form: FormData, by: string, fromPorta
 }
 export async function removeVRDoc(id: string, docId: string) {
   const raw = await getVR(id);
-  if (raw.status !== 'draft') throw new HttpError(409, 'Files can be removed while the request is a draft.');
   const doc = ((raw.docs as Stored[]) ?? []).find((d) => d.id === docId);
   if (!doc) throw new HttpError(404, 'File not found.');
+  if (doc.reqKey === VISA_FILE ? !['process', 'done'].includes(raw.status) : !EDITABLE.includes(raw.status)) throw new HttpError(409, 'This file can’t be removed at this stage.');
   if (doc.pathname) await delFiles([doc.pathname]);
   await (await db()).collection(VR).updateOne({ _id: raw._id }, { $pull: { docs: { id: docId } } } as never);
   return toVR(await getVR(id));
@@ -319,18 +332,19 @@ export async function decideVR(id: string, who: PortalWho, ok: boolean, reason: 
 export async function cancelVR(id: string, by: string, side: 'customer' | 'staff') {
   const raw = await getVR(id);
   if (raw.status === 'cancelled') throw new HttpError(409, 'Already cancelled.');
-  if (side === 'customer' && raw.status === 'submitted') throw new HttpError(409, 'This request is with our team. Send us a message to cancel it.');
+  if (raw.status === 'done') throw new HttpError(409, 'This request is completed.');
+  if (side === 'customer' && !['draft', 'approval'].includes(raw.status)) throw new HttpError(409, 'This request is with our team. Send us a message to cancel it.');
   await (await db()).collection(VR).updateOne({ _id: raw._id }, { $set: { status: 'cancelled', cancelledAt: new Date(), cancelledBy: by } });
   await addVRMessage(id, 'system', '', `Cancelled by ${side === 'staff' ? 'our team' : by}.`);
   await logActivity('visarequest', id, by, 'Cancelled.');
   await syncLead(id, by, `cancelled by ${side === 'staff' ? 'our team' : by}.`);
-  if (raw.status === 'submitted') notifyVR(id, 'cancelled');
+  if (!['draft', 'approval'].includes(raw.status)) notifyVR(id, 'cancelled');
   return toVR(await getVR(id));
 }
 export const statusLabel = (s: string) => VR_STATES.find(([k]) => k === s)?.[1] ?? s;
 
 /* ---------- emails ---------- */
-type VREvent = 'submitted' | 'needs-approval' | 'approved' | 'not-approved' | 'staff-message' | 'customer-message' | 'cancelled';
+type VREvent = 'submitted' | 'needs-approval' | 'approved' | 'not-approved' | 'staff-message' | 'customer-message' | 'cancelled' | 'accepted' | 'info-needed' | 'resubmitted' | 'lodged' | 'outcome';
 export function notifyVR(id: string, ev: VREvent) {
   try {
     after(async () => {
@@ -356,6 +370,15 @@ export function notifyVR(id: string, ev: VREvent) {
           await sendMail({ to, subject, ...m, kind: `visa-${ev}`, ref: { model: 'visarequest', id } });
         };
         const creator = (u: WithId<Document>) => String(u._id) === r.createdById;
+        // Individual customers have no portal: the emails that matter go to the address on their contact.
+        const b2c = async (subject: string, paragraphs: string[]) => {
+          if (r.contactType !== 'customer') return;
+          const c = await (await db()).collection('contacts').findOne({ _id: new ObjectId(r.contactId) }, { projection: { email: 1 } });
+          if (!c?.email) return;
+          const m = await layout({ heading: subject, paragraphs });
+          await sendMail({ to: String(c.email), subject, ...m, kind: `visa-${ev}`, ref: { model: 'visarequest', id } });
+        };
+        const followers = (u: WithId<Document>, p: Perms) => creator(u) || visaPerms(p).approve === 'yes';
         const last = r.messages.filter((m) => m.side !== 'system').at(-1)?.text ?? '';
         switch (ev) {
           case 'needs-approval': return portalTo((_u, p) => visaPerms(p).approve === 'yes', `Approval needed: visa request ${r.ref}`, [`${r.createdBy} prepared ${title} for ${r.travellers.length} traveller(s), ${money(r.price?.total ?? 0)}.`, 'Open it to approve and send it to us, or return it with a note.']);
@@ -367,6 +390,16 @@ export function notifyVR(id: string, ev: VREvent) {
           case 'customer-message': return staffTo(`Message on visa request ${r.ref}`, [`${r.contactName}: ${last}`]);
           case 'staff-message': return portalTo((u, p) => creator(u) || visaPerms(p).approve === 'yes', `Message on visa request ${r.ref}`, [last]);
           case 'cancelled': return staffTo(`Visa request ${r.ref} cancelled`, [`${title} from ${r.contactName} was cancelled.`]);
+          case 'accepted': return portalTo(followers, `Visa request ${r.ref} accepted`, [`Our visa team accepted ${title} and is reviewing it.`]);
+          case 'info-needed': await b2c(`Information needed for your visa request ${r.ref}`, [last, 'Please reply to us by email or WhatsApp.']);
+            return portalTo(followers, `Information needed: visa request ${r.ref}`, [last, 'Open the request to update the answers and files, then send it back to us.']);
+          case 'resubmitted': return staffTo(`Visa request ${r.ref}: information sent back`, [`${r.contactName} updated ${title} and sent it back.`]);
+          case 'lodged': return portalTo(followers, `Visa request ${r.ref} lodged with the embassy`, [`${title} has been lodged${r.embassy.expectedDate ? `; the decision is expected around ${r.embassy.expectedDate}` : ''}.`]);
+          case 'outcome': {
+            const lines = r.travellers.filter((t) => r.outcomes[t.id]).map((t) => `${travellerName(t)}: ${r.outcomes[t.id].result === 'approved' ? `approved${r.outcomes[t.id].validTo ? `, valid until ${r.outcomes[t.id].validTo}` : ''}` : `refused (${r.outcomes[t.id].reason})`}`);
+            await b2c(`Your visa request ${r.ref}: update`, [...lines, 'We’ll send you the visa documents.']);
+            return portalTo((u, p) => followers(u, p) || p.scope === 'account', `Visa request ${r.ref}: decision`, [...lines, 'Approved visas can be downloaded from the request in the portal.']);
+          }
         }
       } catch (e) { console.error('Visa notification failed', e); }
     });
@@ -375,7 +408,8 @@ export function notifyVR(id: string, ev: VREvent) {
 void C;
 
 /* ---------- the CRM: one opportunity per visa request ---------- */
-const STAGE_FOR: Record<string, string> = { submitted: 'new', cancelled: 'lost' };
+const STAGE_FOR: Record<string, string> = { submitted: 'new', review: 'qualified', info: 'qualified', process: 'qualified', cancelled: 'lost' };
+const RANK: Record<string, number> = { new: 0, qualified: 1, quoted: 2, won: 3, lost: 3 };
 /** Creates the opportunity when a request reaches us (unless it came from one), and keeps it in step. */
 export async function syncLead(id: string, by: string, note: string) {
   const d = await db();
@@ -400,9 +434,11 @@ export async function syncLead(id: string, by: string, note: string) {
   const lead = await d.collection('leads').findOne({ _id: new ObjectId(leadId) });
   if (!lead) return;
   const set: Record<string, unknown> = { budget: value || lead.budget, pax: r.travellers.length || lead.pax, travelDate: r.travelDate || lead.travelDate };
-  const stage = STAGE_FOR[r.status];
+  const stage = r.status === 'done' ? (Object.values(r.outcomes).some((o) => o.result === 'approved') ? 'won' : 'lost') : STAGE_FOR[r.status];
   // Only an opportunity created by the request is closed by it; one the request started from stays open for other business.
-  if (stage && lead.stage !== 'won' && !(stage === 'new' && lead.stage !== 'new') && !(stage === 'lost' && lead.source !== 'Visa request')) set.stage = stage;
+  if (stage === 'won' || (stage === 'lost' && r.status === 'done')) set.stage = stage;
+  else if (stage && stage !== 'lost' && lead.stage !== 'won' && lead.stage !== 'lost' && (RANK[stage] ?? 0) > (RANK[String(lead.stage)] ?? 0)) set.stage = stage;
+  else if (stage === 'lost' && lead.source === 'Visa request' && lead.stage !== 'won') set.stage = stage;
   await d.collection('leads').updateOne({ _id: lead._id }, { $set: set });
   await logActivity('lead', leadId, by, `Visa request ${r.ref}: ${note}`);
 }

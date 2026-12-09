@@ -9,7 +9,7 @@ import {
 
 /** Global Visa catalogue in the database: requirement library, destinations, products, eligibility rules, country groups. */
 export const C = { reqs: 'visaReqs', dests: 'visaDests', products: 'visaProducts', rules: 'visaRules', groups: 'countryGroups' } as const;
-export type VisaSettings = { blocked: string[]; gridPassports: string[]; defaultResidence: string; seeded?: boolean };
+export type VisaSettings = { blocked: string[]; gridPassports: string[]; defaultResidence: string; retentionDays: number; seeded?: boolean };
 
 const out = <T>(d: WithId<Document>): T => { const { _id, ...rest } = d; return { id: String(_id), ...rest } as T; };
 export const oidOf = (id: string) => { if (!ObjectId.isValid(id)) throw new HttpError(404, 'Record not found.'); return new ObjectId(id); };
@@ -51,7 +51,7 @@ export const STARTER_LIBRARY: ReqDef[] = [
 /* ---------- settings and first-use seed ---------- */
 export async function visaSettings(): Promise<VisaSettings> {
   const s = await (await db()).collection<{ _id: string } & VisaSettings>('settings').findOne({ _id: 'visa' });
-  return { blocked: s?.blocked ?? [], gridPassports: s?.gridPassports ?? [], defaultResidence: s?.defaultResidence ?? 'LB', seeded: s?.seeded };
+  return { blocked: s?.blocked ?? [], gridPassports: s?.gridPassports ?? [], defaultResidence: s?.defaultResidence ?? 'LB', retentionDays: s?.retentionDays ?? 90, seeded: s?.seeded };
 }
 export async function saveVisaSettings(x: Partial<VisaSettings>) {
   await (await db()).collection<{ _id: string }>('settings').updateOne({ _id: 'visa' }, { $set: x }, { upsert: true });
