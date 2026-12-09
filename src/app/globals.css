@@ -668,3 +668,7 @@ a.kpi{color:inherit;text-decoration:none}a.kpi:hover{border-color:var(--accent)}
 ul.steps{list-style:none;margin:0;padding:0}ul.steps li{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:6px 0;border-bottom:1px solid var(--line)}
 ul.steps li.done .chk{text-decoration:line-through;color:var(--muted)}ul.steps li.late .muted{color:var(--red);font-weight:600}
 .vnote{padding:6px 0;border-bottom:1px solid var(--line);font-size:14px}
+/* 11.2.1: filters on an even grid */
+.vfilters{display:grid!important;grid-template-columns:repeat(auto-fill,minmax(165px,1fr));gap:10px 12px;align-items:end}
+.vfilters .fld.grow{grid-column:span 2}
+.vfilters .fld{min-width:0}

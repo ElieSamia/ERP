@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import { countryName } from '@/lib/countries';
 import { fmtDate, fmtDateTime, money } from '@/lib/constants';
-import { VR_BADGE, VR_STATES, VISA_BADGE, travellerName } from '@/lib/visa';
+import { VR_BADGE, VISA_BADGE, statusText, travellerName } from '@/lib/visa';
 import { CHANNELS, STATUS_GROUPS, channelOf, dashboard, type DashFilter } from '@/lib/visadash';
 import { getSession } from '@/lib/auth';
 import { accessFor, can } from '@/lib/roles';
@@ -30,7 +30,7 @@ export default async function VisaDashboard({ searchParams }: { searchParams: Pr
       <div className="kpis">
         <Link className="kpi" href={qs({ f: 'new' })}><span>New, to accept</span><b>{d.kpi.withUs}</b><span className="muted">{d.kpi.approval} waiting for agency approval</span></Link>
         <Link className="kpi" href={qs({ f: 'review' })}><span>Under review</span><b>{d.kpi.review}</b><span className="muted">{d.kpi.info} waiting for the client’s information</span></Link>
-        <Link className="kpi" href={qs({ f: 'process' })}><span>With the embassy</span><b>{d.kpi.process}</b></Link>
+        <Link className="kpi" href={qs({ f: 'process' })}><span>Applied, waiting for decision</span><b>{d.kpi.process}</b><span className="muted">online or at the embassy</span></Link>
         <div className="kpi"><span>This month</span><b>{d.kpi.month} sent · {money(d.kpi.monthValue)}</b><span className="muted">{d.kpi.doneMonth} completed, {d.kpi.approvedMonth} visas approved · B2B {d.kpi.b2b} · B2C {d.kpi.b2c}</span></div>
       </div>
       <form className="sheet vfilters" method="get">
@@ -63,7 +63,7 @@ export default async function VisaDashboard({ searchParams }: { searchParams: Pr
               <td>{r.travellers.length ? r.travellers.map((t) => <div key={t.id} style={{ fontSize: 13.5 }}>{travellerName(t)}{r.outcomes[t.id] && <span className={`badge ${r.outcomes[t.id].result === 'approved' ? 'b-green' : 'b-red'}`} style={{ marginLeft: 4 }}>{r.outcomes[t.id].result === 'approved' ? '✓' : '✗'}</span>}</div>) : <span className="muted">—</span>}</td>
               <td className="nowrap">{r.travelDate ? fmtDate(r.travelDate) : ''}{r.returnDate ? <div className="muted" style={{ fontSize: 12.5 }}>to {fmtDate(r.returnDate)}</div> : null}</td>
               <td className="num nowrap">{r.price ? money(r.price.total) : ''}</td>
-              <td><span className={`badge ${VR_BADGE[r.status]}`}>{VR_STATES.find(([k]) => k === r.status)?.[1]}</span>
+              <td><span className={`badge ${VR_BADGE[r.status]}`}>{statusText(r)}</span>
                 {r.assignedName && <div className="muted" style={{ fontSize: 12 }}>{r.assignedName}</div>}
                 {r.status === 'process' && r.embassy.expectedDate && <div className="muted" style={{ fontSize: 12 }}>decision ~{fmtDate(r.embassy.expectedDate)}</div>}
                 {r.approval?.skipped && <div className="muted" style={{ fontSize: 12 }}>approval skipped</div>}</td>
