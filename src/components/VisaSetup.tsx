@@ -15,7 +15,7 @@ import { ReqDefModal, resultBadge, resultLabel } from './VisaParts';
 import { useToast } from './Toast';
 
 export type SetupData = { dests: DestRow[]; library: LibraryReq[]; groups: Group[]; settings: VisaSettings };
-const TABS = [['destinations', 'Destinations'], ['matrix', 'Eligibility matrix'], ['tester', 'Rule tester'], ['library', 'Requirement library'], ['groups', 'Country groups'], ['transfer', 'Import and export']] as const;
+const TABS = [['destinations', 'Destinations'], ['matrix', 'Eligibility matrix'], ['tester', 'Rule tester'], ['library', 'Requirement library'], ['groups', 'Country groups'], ['transfer', 'Import, export and settings']] as const;
 const lbl = (l: readonly (readonly [string, string])[], k: string) => l.find(([x]) => x === k)?.[1] ?? k;
 
 export function VisaSetup({ initial, tab: tab0, agencies, readOnly }: { initial: SetupData; tab: string; agencies: Option[]; readOnly: boolean }) {
@@ -37,7 +37,7 @@ export function VisaSetup({ initial, tab: tab0, agencies, readOnly }: { initial:
       {tab === 'tester' && <Tester data={data} agencies={agencies} fail={fail} />}
       {tab === 'library' && <Library data={data} readOnly={readOnly} reload={reload} fail={fail} />}
       {tab === 'groups' && <Groups data={data} readOnly={readOnly} reload={reload} fail={fail} />}
-      {tab === 'transfer' && <Transfer readOnly={readOnly} reload={reload} fail={fail} />}
+      {tab === 'transfer' && <Transfer readOnly={readOnly} reload={reload} fail={fail} retention={data.settings.retentionDays} />}
     </>
   );
 }
@@ -287,7 +287,9 @@ function Groups({ data, readOnly, reload, fail }: { data: SetupData; readOnly: b
 }
 
 /* ---------------- import / export ---------------- */
-function Transfer({ readOnly, reload, fail }: { readOnly: boolean; reload: () => Promise<void>; fail: Fail }) {
+function Transfer({ readOnly, reload, fail, retention }: { readOnly: boolean; reload: () => Promise<void>; fail: Fail; retention: number }) {
+  const toast = useToast();
+  const [days, setDays] = useState(String(retention ?? 90));
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [sum, setSum] = useState<ImportSummary | null>(null);
@@ -319,6 +321,14 @@ function Transfer({ readOnly, reload, fail }: { readOnly: boolean; reload: () =>
           {sum.problems.length > 0 && <><p className="fld-err" style={{ marginBottom: 4 }}>{sum.problems.length} row{sum.problems.length === 1 ? '' : 's'} not imported:</p><ul className="muted" style={{ fontSize: 13.5, margin: 0 }}>{sum.problems.slice(0, 50).map((p, i) => <li key={i}>{p}</li>)}</ul></>}
         </div>}
       </section>}
+      <section className="sheet">
+        <h2>Document retention</h2>
+        <p className="hint" style={{ marginTop: 0 }}>Passport scans, bank statements and other documents of a visa request are deleted this many days after it is completed or cancelled (checked daily). The request, its outcome and the visa files themselves are kept. 0 = keep everything.</p>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'flex-end' }}>
+          <label className="fld"><span>Days after closing</span><input type="number" min={0} value={days} disabled={readOnly} onChange={(e) => setDays(e.target.value)} /></label>
+          {!readOnly && <button className="btn primary" disabled={days === String(retention)} onClick={async () => { try { await api('/api/visa-setup/settings', 'POST', { retentionDays: Number(days) || 0 }); await reload(); toast('Saved.'); } catch (e) { fail(e); } }}>Save</button>}
+        </div>
+      </section>
       <section className="sheet">
         <h2>Writing passports and residences in the Rules sheet</h2>
         <ul className="muted" style={{ margin: 0, fontSize: 13.5 }}>

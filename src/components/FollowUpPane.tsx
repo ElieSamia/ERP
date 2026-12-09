@@ -6,7 +6,7 @@ import { fmtDate, todayISO } from '@/lib/constants';
 import { DateInput } from './DateInput';
 import { useToast } from './Toast';
 
-export type FU = { id: string; title: string; customer: string; date: string; note: string };
+export type FU = { id: string; title: string; customer: string; date: string; note: string; kind?: 'visa'; href?: string };
 export type PP = { id: string; ref: string; depart: string; level: string; text: string };
 const plus = (n: number) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
 
@@ -19,6 +19,12 @@ export function FollowUpPane({ initial, passports }: { initial: FU[]; passports:
   const today = todayISO();
   async function done(f: FU, nx?: { date: string; note: string }) {
     try {
+      if (f.kind === 'visa') {
+        const [vr, step] = f.id.split(':');
+        await api(`/api/visas/requests/${vr}/step`, 'POST', { stepId: step, done: true });
+        setList((l) => l.filter((x) => x.id !== f.id)); setUndo(f); setTimeout(() => setUndo((u) => (u?.id === f.id ? null : u)), 8000);
+        return;
+      }
       const r = await api<{ followUpDate: string; followUpNote: string }>(`/api/leads/${f.id}/followup`, 'POST', { action: 'done', ...(nx ? { next: nx } : {}) });
       setList((l) => {
         const rest = l.filter((x) => x.id !== f.id);
@@ -29,7 +35,7 @@ export function FollowUpPane({ initial, passports }: { initial: FU[]; passports:
     } catch (e) { toast((e as Error).message, 'err'); }
   }
   async function revert(f: FU) {
-    try { await api(`/api/leads/${f.id}/followup`, 'POST', { action: 'undo' }); setList((l) => [...l, f].sort((a, b) => a.date.localeCompare(b.date))); setUndo(null); }
+    try { if (f.kind === 'visa') { const [vr, step] = f.id.split(':'); await api(`/api/visas/requests/${vr}/step`, 'POST', { stepId: step, done: false }); } else await api(`/api/leads/${f.id}/followup`, 'POST', { action: 'undo' }); setList((l) => [...l, f].sort((a, b) => a.date.localeCompare(b.date))); setUndo(null); }
     catch (e) { toast((e as Error).message, 'err'); }
   }
   const groups: [string, FU[]][] = [
@@ -43,7 +49,7 @@ export function FollowUpPane({ initial, passports }: { initial: FU[]; passports:
         <section key={name}><h3 className={name === 'Overdue' ? 'late' : ''}>{name} <span className="muted">({g.length})</span></h3>
           <ul>{g.map((f) => (
             <li key={f.id}>
-              <Link href={`/crm/${f.id}`}><b>{f.title}</b></Link>
+              <Link href={f.href ?? `/crm/${f.id}`}>{f.kind === 'visa' && <span className="badge" style={{ marginRight: 4 }}>Visa</span>}<b>{f.title}</b></Link>
               <small>{f.customer}{name !== 'Today' ? `, ${fmtDate(f.date)}` : ''}</small>
               {f.note && <small className="note">{f.note}</small>}
               {next?.id === f.id ? (
@@ -53,7 +59,7 @@ export function FollowUpPane({ initial, passports }: { initial: FU[]; passports:
                   <span><button className="btn primary" disabled={!next.date} onClick={() => done(f, { date: next.date, note: next.note })}>Save</button> <button className="linkbtn" onClick={() => setNext(null)}>Cancel</button></span>
                 </div>
               ) : (
-                <span className="fu-act"><button className="btn" onClick={() => done(f)}>Done</button><button className="linkbtn" onClick={() => setNext({ id: f.id, date: plus(3), note: '' })}>Done, and next…</button></span>
+                <span className="fu-act"><button className="btn" onClick={() => done(f)}>Done</button>{f.kind !== 'visa' && <button className="linkbtn" onClick={() => setNext({ id: f.id, date: plus(3), note: '' })}>Done, and next…</button>}</span>
               )}
             </li>))}
           </ul></section>))}

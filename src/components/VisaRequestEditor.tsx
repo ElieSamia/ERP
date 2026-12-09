@@ -4,11 +4,13 @@ import { useMemo, useState } from 'react';
 import { countryName } from '@/lib/countries';
 import { fmtDateTime, money } from '@/lib/constants';
 import {
-  VISA_BADGE, VR_BADGE, VR_STATES, answerMap, answerOf, blankTraveller, evaluateForm, fieldError, travellerCtx, travellerName,
+  EDITABLE, VISA_FILE, reviewKey, VISA_BADGE, VR_BADGE, VR_STATES, answerMap, answerOf, blankTraveller, evaluateForm, fieldError, travellerCtx, travellerName,
   type FormItem, type LibraryReq, type ProductReq, type VDoc, type VTraveller, type VisaRequest,
 } from '@/lib/visa';
 import type { VRDetail } from '@/lib/visareqroutes';
 import { Thread } from './RequestParts';
+import { FilePreview } from './FilePreview';
+import { VisaDeskPanel } from './VisaDeskPanel';
 import { shrink } from './DocumentsPanel';
 import { useToast } from './Toast';
 import { useLeaveWarning } from './useLeaveWarning';
@@ -39,7 +41,9 @@ export function VisaRequestEditor({ initial, base, mode, can }: { initial: VRDet
   const saved = JSON.stringify(pickEdit(d.request));
   const dirty = JSON.stringify(pickEdit(r)) !== saved;
   useLeaveWarning(dirty);
-  const draft = r.status === 'draft' && can.edit;
+  const draft = EDITABLE.includes(r.status) && can.edit;
+  const reviewing = mode === 'staff' && ['review', 'info', 'process'].includes(r.status) && can.edit;
+  const fixCount = Object.values(r.review).filter((v) => v.state === 'fix').length;
   const lib = useMemo(() => new Map<string, LibraryReq>(d.library.map((l) => [l.id, l])), [d.library]);
   const conditions = d.product?.conditions ?? [];
   const load = (x: VRDetail) => { setD(x); setR(x.request); };
@@ -83,6 +87,11 @@ export function VisaRequestEditor({ initial, base, mode, can }: { initial: VRDet
   const label = VR_STATES.find(([k]) => k === r.status)?.[1] ?? r.status;
   const fileUrl = (doc: VDoc, dl = false) => `${base}/files/${r.id}/${doc.id}${dl ? '?dl=1' : ''}`;
 
+  const mark = (tid: string, key: string) => {
+    const v = r.review[reviewKey(tid, key).replace(/\./g, '_')];
+    if (reviewing) return <ReviewMark key={`m-${tid}-${key}`} v={v} onSet={(state, note) => act('review', { travellerId: tid === 'request' ? '' : tid, reqKey: key, state, note })} />;
+    return v?.state === 'fix' && r.status === 'info' ? <span className="vfix">To fix: {v.note}</span> : null;
+  };
   const field = (it: FormItem, t: VTraveller | null, i: number) => {
     const v = answerOf(it, t, r);
     const put = (x: string) => (t ? setT(i, { answers: { ...t.answers, [it.key]: x } }) : setR({ ...r, answers: { ...r.answers, [it.key]: x } }));
@@ -93,9 +102,9 @@ export function VisaRequestEditor({ initial, base, mode, can }: { initial: VRDet
       const savedT = !t || d.request.travellers.some((x) => x.id === t.id);
       return (
         <div key={it.key} className="fld wide">
-          <span>{it.label}{it.required && <span className="req-star"> *</span>}</span>
-          {docs.map((x) => <div key={x.id} style={{ display: 'flex', gap: 8, alignItems: 'center' }}>📎 <a href={fileUrl(x)} target="_blank" rel="noreferrer">{x.name}</a> <span className="muted" style={{ fontSize: 12.5 }}>{Math.round(x.size / 1024)} KB</span>
-            {draft && <button className="btn ghost" style={{ padding: '1px 8px' }} onClick={() => removeFile(x)}>Remove</button>}</div>)}
+          <span><span className="reqno">{it.n}</span>{it.label}{it.required && <span className="req-star"> *</span>}</span>
+          {docs.map((x) => <FilePreview key={x.id} file={x} url={fileUrl(x)} onRemove={draft ? () => removeFile(x) : undefined} />)}
+          {mark(t?.id ?? 'request', it.key)}
           {draft && docs.length < (it.def.maxFiles || 1) && (savedT
             ? <input id={id} type="file" accept={it.def.formats.map((x) => (x === 'pdf' ? '.pdf,application/pdf' : x === 'jpg' ? '.jpg,.jpeg,image/jpeg' : '.png,image/png')).join(',')} disabled={!!busy} onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ''; if (file) upload(it, t?.id ?? '', file); }} />
             : <span className="muted" style={{ fontSize: 13 }}>Save the traveller first, then upload.</span>)}
@@ -105,12 +114,13 @@ export function VisaRequestEditor({ initial, base, mode, can }: { initial: VRDet
     }
     return (
       <label key={it.key} className="fld" htmlFor={id}>
-        <span>{it.label}{it.required && <span className="req-star"> *</span>}</span>
+        <span><span className="reqno">{it.n}</span>{it.label}{it.required && <span className="req-star"> *</span>}</span>
         {it.def.kind === 'choice' ? <select id={id} value={v} disabled={!draft} onChange={(e) => put(e.target.value)}><option value="">Choose…</option>{it.def.options.map((o) => <option key={o}>{o}</option>)}</select>
           : it.def.kind === 'yesno' ? <select id={id} value={v} disabled={!draft} onChange={(e) => put(e.target.value)}><option value="">Choose…</option><option value="yes">Yes</option><option value="no">No</option></select>
             : <input id={id} type={it.def.kind === 'date' ? 'date' : it.def.kind === 'number' ? 'number' : 'text'} value={v} disabled={!draft} onChange={(e) => put(e.target.value)} />}
         {it.help && <span className="muted" style={{ fontSize: 12.5 }}>{it.help}</span>}
         {err && <span className="fld-err">{err}</span>}
+        {mark(t?.id ?? 'request', it.key)}
       </label>
     );
   };
@@ -148,8 +158,9 @@ export function VisaRequestEditor({ initial, base, mode, can }: { initial: VRDet
             const sections = [...new Set(items.map((x) => x.section))];
             return (
               <section key={t.id} className="sheet" style={{ marginTop: 16 }}>
-                <div style={{ display: 'flex', alignItems: 'center' }}><h2 style={{ margin: 0 }}>Traveller {i + 1}: {travellerName(t)}</h2>
-                  {draft && <button className="btn ghost" style={{ marginLeft: 'auto' }} onClick={() => window.confirm(`Remove ${travellerName(t)} and their files?`) && setR({ ...r, travellers: r.travellers.filter((x) => x.id !== t.id) })}>Remove</button>}</div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}><h2 style={{ margin: 0 }}>Traveller {i + 1}: {travellerName(t)}</h2>
+                  {r.outcomes[t.id] && <span className={`badge ${r.outcomes[t.id].result === 'approved' ? 'b-green' : 'b-red'}`}>{r.outcomes[t.id].result === 'approved' ? 'Visa approved' : 'Visa refused'}</span>}
+                  {draft && r.status === 'draft' && <button className="btn ghost" style={{ marginLeft: 'auto' }} onClick={() => window.confirm(`Remove ${travellerName(t)} and their files?`) && setR({ ...r, travellers: r.travellers.filter((x) => x.id !== t.id) })}>Remove</button>}</div>
                 <div className="grid" style={{ marginTop: 10 }}>
                   <label className="fld"><span>Given name(s) <span className="req-star">*</span></span><input value={t.givenName} disabled={!draft} onChange={(e) => setT(i, { givenName: e.target.value })} /></label>
                   <label className="fld"><span>Family name <span className="req-star">*</span></span><input value={t.familyName} disabled={!draft} onChange={(e) => setT(i, { familyName: e.target.value })} /></label>
@@ -158,11 +169,18 @@ export function VisaRequestEditor({ initial, base, mode, can }: { initial: VRDet
                   <label className="fld"><span>Passport number <span className="req-star">*</span></span><input value={t.passportNumber} disabled={!draft} onChange={(e) => setT(i, { passportNumber: e.target.value.toUpperCase() })} /></label>
                   <label className="fld"><span>Passport expiry <span className="req-star">*</span></span><input type="date" value={t.passportExpiry} disabled={!draft} onChange={(e) => setT(i, { passportExpiry: e.target.value })} /></label>
                 </div>
+                {mark(t.id, 'profile')}
+                {mode === 'portal' && r.outcomes[t.id] && <div className="vcard" style={{ marginTop: 10 }}>
+                  {r.outcomes[t.id].result === 'approved' ? <><b>Visa approved</b>{r.outcomes[t.id].visaNo ? ` · no. ${r.outcomes[t.id].visaNo}` : ''}{r.outcomes[t.id].validTo ? ` · valid ${r.outcomes[t.id].validFrom || ''} to ${r.outcomes[t.id].validTo}` : ''}</> : <><b>Visa refused</b>: {r.outcomes[t.id].reason}</>}
+                  {r.docs.filter((x) => x.reqKey === VISA_FILE && x.travellerId === t.id).map((x) => <FilePreview key={x.id} file={x} url={fileUrl(x)} />)}
+                </div>}
                 {sections.map((s) => <div key={s}><h3 className="vsec">{s}</h3><div className="grid">{items.filter((x) => x.section === s).map((it) => field(it, t, i))}</div></div>)}
               </section>
             );
           })}
-          {draft && <div style={{ marginTop: 12 }}><button className="btn" onClick={() => setR({ ...r, travellers: [...r.travellers, blankTraveller()] })}>Add traveller</button></div>}
+          {draft && r.status === 'draft' && <div style={{ marginTop: 12 }}><button className="btn" onClick={() => setR({ ...r, travellers: [...r.travellers, blankTraveller()] })}>Add traveller</button></div>}
+          {mode === 'staff' && <VisaDeskPanel r={r} users={d.users} act={act} busy={busy} canEdit={can.edit} fileUrl={(x) => `${base}/files/${r.id}/${x.id}`} removeFile={removeFile} fixCount={fixCount}
+            upload={async (travellerId, file) => { const form = new FormData(); form.append('file', file, file.name); form.append('travellerId', travellerId); setBusy('up'); try { load(await call<VRDetail>(`${base}/requests/${r.id}/visa-file`, 'POST', undefined, form)); toast('Visa uploaded.'); } catch (e) { fail(e); } finally { setBusy(''); } }} />}
           {!r.travellers.length && !draft && <div className="empty" style={{ marginTop: 16 }}>No travellers.</div>}
 
           {reqItems.length > 0 && <section className="sheet" style={{ marginTop: 16 }}>
@@ -201,6 +219,12 @@ export function VisaRequestEditor({ initial, base, mode, can }: { initial: VRDet
               <textarea rows={2} style={{ width: '100%', marginTop: 6 }} placeholder="What should be fixed?" value={reject} onChange={(e) => setReject(e.target.value)} />
               <button className="btn" style={{ width: '100%', marginTop: 6 }} disabled={!!busy} onClick={() => act('reject', { reason: reject }, 'Returned.')}>Return to draft</button></>}
           </>}
+          {r.status === 'info' && mode === 'portal' && <>
+            <h3 style={{ marginTop: 16 }}>Information needed</h3>
+            <p className="muted" style={{ fontSize: 13.5, marginTop: 0 }}>Our visa team asked for a few changes (see the messages and the items marked “To fix”). Update them, then send it back.</p>
+            {draft && <button className="btn primary" style={{ width: '100%' }} disabled={!!busy} onClick={async () => { if (dirty && !(await save(true))) return; await act('resubmit', {}, 'Sent back to our visa team.'); }}>Send back to the visa team</button>}
+          </>}
+          {['review', 'process', 'done'].includes(r.status) && mode === 'portal' && <p className="muted" style={{ fontSize: 13.5 }}>{r.status === 'review' ? 'Our visa team is reviewing your request.' : r.status === 'process' ? `Lodged with the embassy${r.embassy.expectedDate ? `; decision expected around ${r.embassy.expectedDate}` : ''}.` : 'Completed. Approved visas can be downloaded from each traveller above.'}</p>}
           {r.status === 'submitted' && <p className="muted" style={{ fontSize: 13.5 }}>Sent {fmtDateTime(r.submittedAt)}{r.approval && !r.approval.skipped ? `, approved by ${r.approval.by}` : ''}. {mode === 'portal' ? 'Our visa team will review it and message you here.' : ''}</p>}
         </aside>
       </div>
@@ -208,3 +232,17 @@ export function VisaRequestEditor({ initial, base, mode, can }: { initial: VRDet
   );
 }
 const pickEdit = (r: VisaRequest) => ({ travellers: r.travellers, answers: r.answers, express: r.express, travelDate: r.travelDate, returnDate: r.returnDate });
+
+function ReviewMark({ v, onSet }: { v?: { state: 'ok' | 'fix'; note: string }; onSet: (state: '' | 'ok' | 'fix', note: string) => void }) {
+  const [note, setNote] = useState(v?.note ?? '');
+  const [open, setOpen] = useState(false);
+  return (
+    <span className="rmark">
+      <button type="button" className={`rbtn ${v?.state === 'ok' ? 'on ok' : ''}`} onClick={() => onSet(v?.state === 'ok' ? '' : 'ok', '')}>✓ OK</button>
+      <button type="button" className={`rbtn ${v?.state === 'fix' ? 'on fix' : ''}`} onClick={() => (v?.state === 'fix' ? onSet('', '') : setOpen(true))}>✗ Needs fixing</button>
+      {v?.state === 'fix' && !open && <span className="vfix">{v.note}</span>}
+      {open && <><input autoFocus placeholder="What should the client fix?" value={note} onChange={(e) => setNote(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); if (note.trim()) { onSet('fix', note.trim()); setOpen(false); } } }} />
+        <button type="button" className="btn" disabled={!note.trim()} onClick={() => { onSet('fix', note.trim()); setOpen(false); }}>Save</button><button type="button" className="linkbtn" onClick={() => setOpen(false)}>Cancel</button></>}
+    </span>
+  );
+}

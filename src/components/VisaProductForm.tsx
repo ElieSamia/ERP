@@ -132,7 +132,7 @@ export function VisaProductForm({ initial, dest, library: lib0, suppliers, agenc
             {f.reqs.map((r, i) => { const def = resolveReq(r, libMap); return (
               <div key={r.key} className="vcard">
                 <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                  <h3 style={{ margin: 0 }}>{reqName(r)}</h3>
+                  <h3 style={{ margin: 0 }}><span className="reqno">{i + 1}</span>{reqName(r)}</h3>
                   <span className="badge">{REQ_KINDS.find(([k]) => k === def?.kind)?.[1] ?? '?'}</span>
                   <span className="muted" style={{ fontSize: 13 }}>{r.reqId ? 'from the library' : 'this product only'}{def?.scope === 'request' ? ' · once per request' : ''}</span>
                   {!lock && <span style={{ marginLeft: 'auto', display: 'flex', gap: 4 }}>
@@ -278,7 +278,7 @@ function Preview({ f, libMap }: { f: Draft; libMap: Map<string, LibraryReq> }) {
             const put = (x: string) => setAnswers({ ...answers, [i.key]: x });
             return (
               <label key={i.key} className="fld" style={{ marginBottom: 10 }}>
-                <span>{i.label}{i.required && <span className="req-star"> *</span>}{i.def.scope === 'request' && <span className="muted"> (once for the request)</span>}</span>
+                <span><span className="reqno">{i.n}</span>{i.label}{i.required && <span className="req-star"> *</span>}{i.def.scope === 'request' && <span className="muted"> (once for the request)</span>}</span>
                 {i.def.kind === 'document' ? <input type="file" disabled /> : i.def.kind === 'choice' ? <select value={v} onChange={(e) => put(e.target.value)}><option value="">Choose…</option>{i.def.options.map((o) => <option key={o}>{o}</option>)}</select>
                   : i.def.kind === 'yesno' ? <select value={v} onChange={(e) => put(e.target.value)}><option value="">Choose…</option><option value="yes">Yes</option><option value="no">No</option></select>
                   : <input type={i.def.kind === 'date' ? 'date' : i.def.kind === 'number' ? 'number' : 'text'} value={v} onChange={(e) => put(e.target.value)} />}
