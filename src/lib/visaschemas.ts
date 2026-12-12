@@ -57,7 +57,7 @@ export const productSchema = z.object({
   procMax: z.coerce.number().int().min(0).max(365).default(0),
   expressOn: z.boolean().default(false), expressHours: z.coerce.number().int().min(0).max(720).default(0), expressFee: z.coerce.number().min(0).default(0),
   price: z.coerce.number().min(0).default(0), childPrice: nn, priceB2C: nn, childPriceB2C: nn,
-  applyName: txt(200), applyUrl: z.union([z.literal(''), z.string().trim().url('The application link must start with https://').max(500)]).default(''), childAge: z.coerce.number().int().min(0).max(25).default(12),
+  applyVia: z.enum(['auto', 'online', 'embassy', 'provider']).default('auto'), applyName: txt(200), applyUrl: z.union([z.literal(''), z.string().trim().url('The application link must start with https://').max(500)]).default(''), childAge: z.coerce.number().int().min(0).max(25).default(12),
   cost: z.coerce.number().min(0).default(0), supplierId: txt(40),
   passportMonths: z.coerce.number().int().min(0).max(24).default(6), blankPages: z.coerce.number().int().min(0).max(10).default(2),
   appointment: z.boolean().default(false), appointmentPlace: txt(300),
@@ -71,6 +71,7 @@ export const productSchema = z.object({
 }).superRefine((p, ctx) => {
   if (p.procMax && p.procMin > p.procMax) ctx.addIssue({ code: 'custom', message: 'Processing time: the shortest is longer than the longest.', path: ['procMax'] });
   for (const c of p.closures) if (!c.from || !c.to || c.from > c.to) ctx.addIssue({ code: 'custom', message: 'Each closed period needs a start and an end, in that order.', path: ['closures'] });
+  if (p.applyVia === 'provider' && !p.supplierId) ctx.addIssue({ code: 'custom', message: 'Applying through a provider: choose the provider (Supplier, under Processing and price).', path: ['supplierId'] });
   if (p.agencies.mode === 'selected' && !p.agencies.ids.length) ctx.addIssue({ code: 'custom', message: 'Pick at least one agency, or offer it to all agencies.', path: ['agencies'] });
   const keySet = new Set(p.reqs.map((r) => r.key));
   if (keySet.size !== p.reqs.length) ctx.addIssue({ code: 'custom', message: 'The same requirement is listed twice.', path: ['reqs'] });

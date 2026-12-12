@@ -7,7 +7,7 @@ import { logActivity } from './activity';
 import { todayISO } from './constants';
 import { putFile } from './filestore';
 import { getProduct, visaSettings } from './visadb';
-import { MAX_UPLOAD_MB, MIME, VISA_FILE, fmtD, isOnline, reviewKey, travellerName, type VStep, type VisaRequest } from './visa';
+import { MAX_UPLOAD_MB, MIME, VISA_FILE, fmtD, isOnline, reviewKey, viaOf, travellerName, type VStep, type VisaRequest } from './visa';
 import { VR, addVRMessage, checkVR, getVR, notifyVR, syncLead, toVR } from './visareq';
 
 /**
@@ -80,6 +80,10 @@ export async function acceptVR(id: string, me: { sub: string; name: string }, x:
   const base: VisaRequest = { ...r, assignedId, assignedName, acceptedAt };
   const steps = await buildSteps(p, assignedId);
   const set: Record<string, unknown> = { status: 'review', assignedId, assignedName, acceptedAt: new Date(acceptedAt), acceptedBy: me.name, steps: computeSteps(base, steps) };
+  // How it will be applied for, from the product (the team can change it in the application section).
+  const via = !p || p.applyVia === 'auto' ? (isOnline(r.productType) ? 'online' : 'embassy') : p.applyVia;
+  const provider = via === 'provider' && p?.supplierId && ObjectId.isValid(p.supplierId) ? await d.collection('contacts').findOne({ _id: new ObjectId(p.supplierId) }, { projection: { name: 1 } }) : null;
+  set.embassy = { ...r.embassy, via, where: r.embassy.where || p?.applyName || '', providerId: provider ? String(provider._id) : '', providerName: provider ? String(provider.name) : '' };
   // The money: one booking with a visa line per traveller (sold at the request price, cost from the product), and its draft invoice.
   if (x.invoice && r.price && r.price.total > 0 && !r.bookingId) {
     const { nextBookingRef } = await import('./bookings');
@@ -129,7 +133,7 @@ export async function reviewItem(id: string, x: z.infer<typeof reviewSchema>) {
   await (await db()).collection(VR).updateOne({ _id: new ObjectId(id) }, x.state ? { $set: { [k]: { state: x.state, note: x.note } } } : { $unset: { [k]: '' } });
   return toVR(await getVR(id));
 }
-export async function askVR(id: string, text: string, by: string) {
+export async function askVR(id: string, text: string, by: string, to = '', notify = true) {
   const r = toVR(await getVR(id));
   if (r.status !== 'review' && r.status !== 'process') throw new HttpError(409, 'You can ask for information while reviewing or processing the request.');
   const fixes = Object.entries(r.review).filter(([, v]) => v.state === 'fix');
@@ -149,10 +153,10 @@ export async function askVR(id: string, text: string, by: string) {
   const lines = fixes.map(([k, v]) => `• ${label(k)}: ${v.note}`);
   const msg = ['We need a few things before we can continue:', ...lines, text.trim()].filter(Boolean).join('\n');
   await (await db()).collection(VR).updateOne({ _id: new ObjectId(id) }, { $set: { status: 'info', infoFrom: r.status } });
-  await addVRMessage(id, 'staff', by, msg);
+  await addVRMessage(id, 'staff', by, msg, to);
   await logActivity('visarequest', id, by, `Information asked from the client (${fixes.length} item${fixes.length === 1 ? '' : 's'}).`);
   await syncLead(id, by, 'information asked from the client.');
-  notifyVR(id, 'info-needed');
+  if (notify) notifyVR(id, 'info-needed');
   return toVR(await getVR(id));
 }
 const PROFILE_LABEL: Record<string, string> = { profile: 'Traveller details (names, birth date, passport)', givenName: 'Given names', familyName: 'Family name', bornOn: 'Date of birth', passportNumber: 'Passport number', passportExpiry: 'Passport expiry' };
@@ -171,25 +175,59 @@ export async function resubmitVR(id: string, by: string, side: 'customer' | 'sta
 const date = z.union([z.literal(''), z.string().regex(/^\d{4}-\d{2}-\d{2}$/)]).default('');
 export const embassySchema = z.object({
   appRef: z.string().trim().max(100).default(''), appointmentDate: date, appointmentPlace: z.string().trim().max(200).default(''), lodgedDate: date, expectedDate: date,
-  where: z.string().trim().max(200).default(''), paidDate: date, payRef: z.string().trim().max(100).default(''), lodge: z.boolean().default(false),
+  where: z.string().trim().max(200).default(''), paidDate: date, payRef: z.string().trim().max(100).default(''),
+  via: z.enum(['online', 'embassy', 'provider', '']).default(''), providerId: z.string().max(40).default(''),
+  providerFee: z.preprocess((v) => (v === '' || v == null ? null : v), z.coerce.number().min(0).nullable()).default(null), providerInvoice: z.string().trim().max(100).default(''),
+  lodge: z.boolean().default(false),
 });
+const VIA_WORD: Record<string, [string, string]> = {
+  online: ['Applied online', 'We’ve submitted your application online'],
+  embassy: ['Applied at the embassy', 'We’ve submitted your application to the embassy'],
+  provider: ['Sent to the provider', 'Your application has been submitted for processing'],
+};
 export async function embassyVR(id: string, x: z.infer<typeof embassySchema>, by: string) {
+  const d = await db();
   const r = toVR(await getVR(id));
   if (!['review', 'process', 'info'].includes(r.status)) throw new HttpError(409, 'Accept the request first.');
-  const online = isOnline(r.productType);
   const { lodge, ...embassy } = x;
-  if (online) { embassy.appointmentDate = ''; embassy.appointmentPlace = ''; }
+  const via = embassy.via || viaOf(r);
+  embassy.via = via;
+  if (via !== 'embassy') { embassy.appointmentDate = ''; embassy.appointmentPlace = ''; }
+  let providerName = '';
+  if (via === 'provider') {
+    if (embassy.providerId) {
+      const c = ObjectId.isValid(embassy.providerId) ? await d.collection('contacts').findOne({ _id: new ObjectId(embassy.providerId) }, { projection: { name: 1, type: 1, alsoSupplier: 1 } }) : null;
+      if (!c || !(c.type === 'supplier' || (c.type === 'agency' && c.alsoSupplier))) throw new HttpError(400, 'Choose the provider among your suppliers.');
+      providerName = String(c.name);
+    } else if (lodge) throw new HttpError(400, 'Choose the provider before marking it as sent.');
+  } else { embassy.providerId = ''; embassy.providerFee = null; embassy.providerInvoice = ''; }
   if (lodge && !embassy.lodgedDate) embassy.lodgedDate = todayISO();
-  const set: Record<string, unknown> = { embassy };
+  const set: Record<string, unknown> = { embassy: { ...embassy, providerName } };
   if (lodge) { if (r.status !== 'review') throw new HttpError(409, 'Only a request under review can be marked as applied.'); set.status = 'process'; }
-  await (await db()).collection(VR).updateOne({ _id: new ObjectId(id) }, { $set: set });
+  await d.collection(VR).updateOne({ _id: new ObjectId(id) }, { $set: set });
   await saveSteps(id);
-  const what = [embassy.where && (online ? `on ${embassy.where}` : `at ${embassy.where}`), embassy.appRef && `application ${embassy.appRef}`,
+  // Through a provider: the booking's visa lines cost the provider's fee and are owed to them; the selling price stays.
+  if (via === 'provider' && r.bookingId && ObjectId.isValid(r.bookingId) && embassy.providerId) {
+    const b = await d.collection('bookings').findOne({ _id: new ObjectId(r.bookingId) });
+    if (b) {
+      const lines = ((b.lines as { type: string; cost: number; markup: number; markupType: string; supplierId: string }[]) ?? []).map((l) => {
+        if (l.type !== 'visa') return l;
+        const sell = l.cost + (l.markupType === 'amount' ? l.markup : (l.cost * l.markup) / 100);
+        const cost = embassy.providerFee ?? l.cost;
+        return { ...l, supplierId: embassy.providerId, cost, markup: Math.round((sell - cost) * 100) / 100, markupType: 'amount' };
+      });
+      await d.collection('bookings').updateOne({ _id: b._id }, { $set: { lines } });
+    }
+  }
+  const [staffWord, clientWord] = VIA_WORD[via];
+  const what = [via === 'provider' ? providerName && `provider ${providerName}` : embassy.where && (via === 'online' ? `on ${embassy.where}` : `at ${embassy.where}`), embassy.appRef && `reference ${embassy.appRef}`,
     embassy.appointmentDate && `appointment ${fmtD(embassy.appointmentDate)}${embassy.appointmentPlace ? ` at ${embassy.appointmentPlace}` : ''}`,
-    embassy.paidDate && `fee paid ${fmtD(embassy.paidDate)}${embassy.payRef ? ` (${embassy.payRef})` : ''}`, embassy.expectedDate && `decision expected ${fmtD(embassy.expectedDate)}`].filter(Boolean).join(', ');
-  const applied = `${online ? 'Applied online' : 'Applied at the embassy'} on ${fmtD(embassy.lodgedDate)}`;
+    embassy.paidDate && `fee paid ${fmtD(embassy.paidDate)}${embassy.payRef ? ` (${embassy.payRef})` : ''}`,
+    via === 'provider' && embassy.providerFee != null && `provider fee ${embassy.providerFee} per traveller`, embassy.providerInvoice && `provider invoice ${embassy.providerInvoice}`,
+    embassy.expectedDate && `decision expected ${fmtD(embassy.expectedDate)}`].filter(Boolean).join(', ');
+  const applied = `${staffWord} on ${fmtD(embassy.lodgedDate)}`;
   if (lodge) {
-    await addVRMessage(id, 'system', '', `${online ? 'We’ve submitted your application online' : 'We’ve submitted your application to the embassy'} on ${fmtD(embassy.lodgedDate)}${embassy.expectedDate ? `; decision expected around ${fmtD(embassy.expectedDate)}` : ''}.`);
+    await addVRMessage(id, 'system', '', `${clientWord} on ${fmtD(embassy.lodgedDate)}${embassy.expectedDate ? `; decision expected around ${fmtD(embassy.expectedDate)}` : ''}.`);
     notifyVR(id, 'lodged');
   }
   await logActivity('visarequest', id, by, `${lodge ? applied : 'Application details updated'}${what ? `: ${what}` : ''}.`);

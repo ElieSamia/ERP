@@ -11,7 +11,7 @@ import { delFiles, fileResponse, putFile } from './filestore';
 import { getDest, getProduct, listGroups, listLibrary, listRules, visaSettings, C } from './visadb';
 import {
   MAX_UPLOAD_MB, MIME, PURPOSES, VR_STATES, answerMap, answerOf, decideDestination, effectiveReqs, evaluateForm, fieldError, groupMap, productBlock, travellerCtx, travellerName,
-  EDITABLE, EMPTY_EMBASSY, VISA_FILE, fmtD, isOnline, overOf, type VStep, type FormItem, type LibraryReq, type ProductReq, type Rule, type VDoc, type VPriceLine, type VTraveller, type VisaProduct, type VisaRequest,
+  EDITABLE, EMPTY_EMBASSY, VISA_FILE, fmtD, overOf, viaOf, type VStep, type FormItem, type LibraryReq, type ProductReq, type Rule, type VDoc, type VPriceLine, type VTraveller, type VisaProduct, type VisaRequest,
 } from './visa';
 
 /** Visa requests: drafts built by an agency (portal) or by our team for an agency, the agency's optional approval, and submission. */
@@ -28,7 +28,7 @@ export function toVR(r: WithId<Document>): VisaRequest {
     purpose: String(r.purpose ?? ''), destId: String(r.destId), destName: String(r.destName ?? ''), productId: String(r.productId), productName: String(r.productName ?? ''), productType: String(r.productType ?? ''),
     express: !!r.express, travelDate: String(r.travelDate ?? ''), returnDate: String(r.returnDate ?? ''), travellers: (r.travellers as VTraveller[]) ?? [], answers: (r.answers as Record<string, string>) ?? {},
     docs: ((r.docs as Stored[]) ?? []).map(({ pathname: _p, ...d }) => { void _p; return d; }), status: r.status, approval: r.approval ?? null, rejected: r.rejected ?? null,
-    messages: ((r.messages as { at: unknown; by: string; side: 'customer' | 'staff' | 'system'; text: string }[]) ?? []).map((m) => ({ ...m, at: iso(m.at) })),
+    messages: ((r.messages as { at: unknown; by: string; side: 'customer' | 'staff' | 'system'; text: string; to?: string }[]) ?? []).map((m) => ({ ...m, at: iso(m.at) })),
     price: r.price ?? null, createdAt: iso(r.createdAt), submittedAt: iso(r.submittedAt ?? ''),
     assignedId: String(r.assignedId ?? ''), assignedName: String(r.assignedName ?? ''), acceptedAt: iso(r.acceptedAt ?? ''), review: r.review ?? {},
     embassy: { ...EMPTY_EMBASSY, ...(r.embassy ?? {}) }, outcomes: r.outcomes ?? {}, steps: (r.steps as VStep[]) ?? [],
@@ -46,8 +46,8 @@ async function nextRef() {
   const r = await (await db()).collection<{ _id: string; seq: number }>('counters').findOneAndUpdate({ _id: 'visaRequest' }, { $inc: { seq: 1 } }, { upsert: true, returnDocument: 'after' });
   return `VIS-${String(r?.seq ?? 1).padStart(4, '0')}`;
 }
-export async function addVRMessage(id: string, side: 'customer' | 'staff' | 'system', by: string, text: string) {
-  await (await db()).collection(VR).updateOne({ _id: new ObjectId(id) }, { $push: { messages: { at: new Date(), by, side, text } } } as never);
+export async function addVRMessage(id: string, side: 'customer' | 'staff' | 'system', by: string, text: string, to = '') {
+  await (await db()).collection(VR).updateOne({ _id: new ObjectId(id) }, { $push: { messages: { at: new Date(), by, side, text, ...(to ? { to } : {}) } } } as never);
 }
 
 /** What the agency sees: no internal steps, notes, booking or invoice links. */
@@ -397,7 +397,7 @@ export function notifyVR(id: string, ev: VREvent) {
           case 'info-needed': await b2c(`Information needed for your visa request ${r.ref}`, [last, 'Please reply to us by email or WhatsApp.']);
             return portalTo(followers, `Information needed: visa request ${r.ref}`, [last, 'Open the request to update the answers and files, then send it back to us.']);
           case 'resubmitted': return staffTo(`Visa request ${r.ref}: information sent back`, [`${r.contactName} updated ${title} and sent it back.`]);
-          case 'lodged': { const how = isOnline(r.productType) ? 'online' : 'to the embassy';
+          case 'lodged': { const how = viaOf(r) === 'online' ? 'online' : viaOf(r) === 'embassy' ? 'to the embassy' : 'for processing';
             await b2c(`Your visa application ${r.ref} is submitted`, [`We’ve submitted your ${r.productName} application ${how}${r.embassy.expectedDate ? `; the decision is expected around ${fmtD(r.embassy.expectedDate)}` : ''}.`]);
             return portalTo(followers, `Visa request ${r.ref}: application submitted ${how}`, [`${title} has been submitted ${how}${r.embassy.expectedDate ? `; the decision is expected around ${fmtD(r.embassy.expectedDate)}` : ''}.`]); }
           case 'outcome': {

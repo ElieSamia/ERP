@@ -76,6 +76,8 @@ export type VisaProduct = {
   priceB2C: number | null; childPriceB2C: number | null;
   /** Where we apply: the government portal (online visas) or the embassy / VFS centre, and its link. */
   applyName: string; applyUrl: string;
+  /** How we apply: by visa type (auto), online, at the embassy / VFS, or through a provider (the product's supplier). */
+  applyVia: 'auto' | ApplyVia;
   passportMonths: number; blankPages: number; appointment: boolean; appointmentPlace: string;
   minLeadDays: number; closures: Closure[]; agencies: { mode: 'all' | 'selected'; ids: string[] };
   instructions: string; active: boolean; reqs: ProductReq[]; conditions: Condition[]; checklist: CheckStep[];
@@ -319,8 +321,14 @@ export const EDITABLE: string[] = ['draft', 'info'];
 export const VISA_FILE = '__visa';
 export type VOutcome = { result: 'approved' | 'refused'; visaNo: string; validFrom: string; validTo: string; reason: string; at: string; by: string };
 export type VStep = { id: string; title: string; dueKind: string; days: number; due: string; userId: string; userName: string; roleId: string; followUp: boolean; done: boolean; doneAt: string; doneBy: string };
-export type VEmbassy = { appRef: string; appointmentDate: string; appointmentPlace: string; lodgedDate: string; expectedDate: string; where: string; paidDate: string; payRef: string };
-export const EMPTY_EMBASSY: VEmbassy = { appRef: '', appointmentDate: '', appointmentPlace: '', lodgedDate: '', expectedDate: '', where: '', paidDate: '', payRef: '' };
+export type ApplyVia = 'online' | 'embassy' | 'provider';
+export const APPLY_VIA: [ApplyVia, string][] = [['online', 'Online (government portal)'], ['embassy', 'At the embassy / VFS'], ['provider', 'Through a provider']];
+export type VEmbassy = {
+  appRef: string; appointmentDate: string; appointmentPlace: string; lodgedDate: string; expectedDate: string; where: string; paidDate: string; payRef: string;
+  /** How this request is applied for; blank on older requests = by visa type. Provider: the supplier, their reference, fee per traveller and invoice. */
+  via: ApplyVia | ''; providerId: string; providerName: string; providerFee: number | null; providerInvoice: string;
+};
+export const EMPTY_EMBASSY: VEmbassy = { appRef: '', appointmentDate: '', appointmentPlace: '', lodgedDate: '', expectedDate: '', where: '', paidDate: '', payRef: '', via: '', providerId: '', providerName: '', providerFee: null, providerInvoice: '' };
 /** Visas applied for online, on a government portal, rather than at an embassy or VFS centre. */
 export const ONLINE_TYPES = ['evisa', 'evoa', 'eta', 'security'];
 export const isOnline = (type: string) => ONLINE_TYPES.includes(type);
@@ -328,11 +336,13 @@ const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', '
 /** 2027-01-23 → 23 Jan 2027 (the same on the server and in the browser). */
 export const fmtD = (d: string) => (/^\d{4}-\d{2}-\d{2}/.test(d) ? `${Number(d.slice(8, 10))} ${MONTHS[Number(d.slice(5, 7)) - 1]} ${d.slice(0, 4)}` : d);
 /** The status as people read it: “applied” says online or at the embassy, by visa type. */
-export const statusText = (r: { status: string; productType: string }) =>
-  r.status === 'process' ? (isOnline(r.productType) ? 'Applied online, waiting for decision' : 'Applied at the embassy, waiting for decision') : VR_STATES.find(([k]) => k === r.status)?.[1] ?? r.status;
+export const viaOf = (r: { productType: string; embassy?: { via?: string } }): ApplyVia => (r.embassy?.via as ApplyVia) || (isOnline(r.productType) ? 'online' : 'embassy');
+export const VIA_STATUS: Record<ApplyVia, string> = { online: 'Applied online, waiting for decision', embassy: 'Applied at the embassy, waiting for decision', provider: 'Sent to provider, waiting for decision' };
+export const statusText = (r: { status: string; productType: string; embassy?: { via?: string } }) =>
+  r.status === 'process' ? VIA_STATUS[viaOf(r)] : VR_STATES.find(([k]) => k === r.status)?.[1] ?? r.status;
 export type VTraveller = { id: string; givenName: string; familyName: string; bornOn: string; gender: string; passportNumber: string; passportExpiry: string; answers: Record<string, string> };
 export type VDoc = { id: string; reqKey: string; travellerId: string; name: string; size: number; type: string; at: string; by: string; fromPortal?: boolean };
-export type VMessage = { at: string; by: string; side: 'customer' | 'staff' | 'system'; text: string };
+export type VMessage = { at: string; by: string; side: 'customer' | 'staff' | 'system'; text: string; /** Who it was sent to and how, e.g. “the agency · email, WhatsApp”. */ to?: string };
 export type VPriceLine = { travellerId: string; name: string; base: number; child: boolean; surcharge: number; express: number; total: number };
 export type VisaRequest = {
   id: string; ref: string; contactId: string; contactName: string; contactType: string; source: 'portal' | 'staff'; createdById: string; createdBy: string;
