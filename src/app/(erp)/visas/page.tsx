@@ -30,7 +30,7 @@ export default async function VisaDashboard({ searchParams }: { searchParams: Pr
       <div className="kpis">
         <Link className="kpi" href={qs({ f: 'new' })}><span>New, to accept</span><b>{d.kpi.withUs}</b><span className="muted">{d.kpi.approval} waiting for agency approval</span></Link>
         <Link className="kpi" href={qs({ f: 'review' })}><span>Under review</span><b>{d.kpi.review}</b><span className="muted">{d.kpi.info} waiting for the client’s information</span></Link>
-        <Link className="kpi" href={qs({ f: 'process' })}><span>Applied, waiting for decision</span><b>{d.kpi.process}</b><span className="muted">online or at the embassy</span></Link>
+        <Link className="kpi" href={qs({ f: 'process' })}><span>Applied, waiting for decision</span><b>{d.kpi.process}</b><span className="muted">{d.kpi.via.online} online · {d.kpi.via.embassy} at the embassy · {d.kpi.via.provider} with a provider</span></Link>
         <div className="kpi"><span>This month</span><b>{d.kpi.month} sent · {money(d.kpi.monthValue)}</b><span className="muted">{d.kpi.doneMonth} completed, {d.kpi.approvedMonth} visas approved · B2B {d.kpi.b2b} · B2C {d.kpi.b2c}</span></div>
       </div>
       <form className="sheet vfilters" method="get">
@@ -48,7 +48,7 @@ export default async function VisaDashboard({ searchParams }: { searchParams: Pr
         <section className="sheet"><h2>Busiest destinations</h2>{d.byDest.length ? <table className="mini"><tbody>{d.byDest.map((x) => <tr key={x.id}><td><Link href={qs({ dest: x.id })}>{x.name}</Link></td><td className="num">{x.n} req · {x.travellers} pax</td><td className="num">{money(x.value)}</td></tr>)}</tbody></table> : <p className="muted">Nothing sent yet.</p>}</section>
         <section className="sheet"><h2>Top clients</h2>{d.byClient.length ? <table className="mini"><tbody>{d.byClient.map((x) => <tr key={x.id}><td><Link href={qs({ client: x.id })}>{x.name}</Link></td><td className="num">{x.n} req · {x.travellers} pax</td><td className="num">{money(x.value)}</td></tr>)}</tbody></table> : <p className="muted">Nothing sent yet.</p>}</section>
       </div>
-      <div className="chips" style={{ margin: '16px 0 12px' }}>{STATUS_GROUPS.map(([k, l]) => <Link key={k} className={`chip ${f === k ? 'on' : ''}`} href={qs({ f: k })}>{l} ({d.counts[k]})</Link>)}</div>
+      <div className="chips" style={{ margin: '16px 0 12px' }}>{STATUS_GROUPS.filter(([k]) => !k.startsWith('via-') || d.counts[k] > 0 || f === k).map(([k, l]) => <Link key={k} className={`chip ${f === k ? 'on' : ''} ${k.startsWith('via-') ? 'sub' : ''}`} href={qs({ f: k })}>{k.startsWith('via-') ? '↳ ' : ''}{l} ({d.counts[k]})</Link>)}</div>
       {d.rows.length === 0 ? <div className="empty">No visa requests match.</div> : (
         <div className="table-wrap"><table className="vtable">
           <thead><tr><th>Request</th><th>Client</th><th>Visa</th><th>Travellers</th><th>Travel</th><th className="num">Total</th><th>Status</th></tr></thead>
