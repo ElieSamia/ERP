@@ -2,27 +2,32 @@
 import Link from 'next/link';
 import { useState } from 'react';
 import { fmtDate, fmtDateTime, money } from '@/lib/constants';
-import { VISA_FILE, isOnline, travellerName, type VisaRequest } from '@/lib/visa';
+import { APPLY_VIA, VISA_FILE, travellerName, viaOf, type ApplyVia, type VisaRequest } from '@/lib/visa';
+import type { Reach } from '@/lib/visareqroutes';
 import { FilePreview } from './FilePreview';
+import { DEFAULT_SEND, SendTo, sendProblem, type SendOpts } from './VisaSendTo';
 
 type Act = (path: string, body?: unknown, ok?: string) => Promise<void>;
 const today = () => new Date().toISOString().slice(0, 10);
 
 /** Our side of a visa request: accept, assignment, embassy step, outcomes and visa files, checklist and internal notes. */
-export function VisaDeskPanel({ r, users, act, upload, busy, canEdit, fileUrl, removeFile, fixCount, product }: {
-  product: { applyName?: string; applyUrl?: string } | null;
+export function VisaDeskPanel({ r, users, act, upload, busy, canEdit, fileUrl, removeFile, fixCount, product, suppliers, reach }: {
+  product: { applyName?: string; applyUrl?: string } | null; suppliers: { id: string; name: string }[]; reach: Reach | null;
   r: VisaRequest; users: { id: string; name: string }[]; act: Act; upload: (travellerId: string, file: File) => Promise<void>; busy: string; canEdit: boolean;
   fileUrl: (d: { id: string }) => string; removeFile: (d: VisaRequest['docs'][number]) => void; fixCount: number;
 }) {
   const [acc, setAcc] = useState({ assignedId: '', invoice: true });
   const [ask, setAsk] = useState('');
-  const online = isOnline(r.productType);
-  const [emb, setEmb] = useState({ ...r.embassy, where: r.embassy.where || product?.applyName || '' });
+  const [askTo, setAskTo] = useState<SendOpts>(DEFAULT_SEND);
+  const [emb, setEmb] = useState({ ...r.embassy, via: viaOf(r) as ApplyVia, where: r.embassy.where || product?.applyName || '' });
+  const via = emb.via;
+  const online = via === 'online';
+  const locked = !canEdit || r.status === 'done';
   const [oc, setOc] = useState<Record<string, { result: string; visaNo: string; validFrom: string; validTo: string; reason: string }>>(
     Object.fromEntries(r.travellers.map((t) => [t.id, { result: r.outcomes[t.id]?.result ?? '', visaNo: r.outcomes[t.id]?.visaNo ?? '', validFrom: r.outcomes[t.id]?.validFrom ?? '', validTo: r.outcomes[t.id]?.validTo ?? '', reason: r.outcomes[t.id]?.reason ?? '' }])));
   const [note, setNote] = useState('');
   const active = ['review', 'info', 'process', 'done'].includes(r.status);
-  const embDirty = JSON.stringify(emb) !== JSON.stringify(r.embassy);
+  const embDirty = JSON.stringify(emb) !== JSON.stringify({ ...r.embassy, via: viaOf(r) });
   if (!['submitted', 'review', 'info', 'process', 'done'].includes(r.status)) return null;
   return (
     <>
@@ -50,9 +55,9 @@ export function VisaDeskPanel({ r, users, act, upload, busy, canEdit, fileUrl, r
         <h2>Ask the client for information</h2>
         <p className="hint" style={{ marginTop: 0 }}>Mark items as “Needs fixing” with a note (next to each item above), add anything else here, and send one message. The client can then change those answers and files, and send it back.</p>
         <textarea rows={2} style={{ width: '100%' }} placeholder="Anything else you need (optional)" value={ask} onChange={(e) => setAsk(e.target.value)} />
+        <SendTo value={askTo} onChange={setAskTo} reach={reach} kind={r.contactType} />
         <div className="dlg-actions">
-          <button className="btn" disabled={!!busy || (!fixCount && !ask.trim())} onClick={async () => { await act('ask', { text: ask, via: 'whatsapp' }, 'Asked. WhatsApp opens with the message.'); setAsk(''); }}>Send, and by WhatsApp</button>
-          <button className="btn primary" disabled={!!busy || (!fixCount && !ask.trim())} onClick={async () => { await act('ask', { text: ask }, 'Sent to the client.'); setAsk(''); }}>Send the request for information{fixCount ? ` (${fixCount} item${fixCount === 1 ? '' : 's'})` : ''}</button>
+          <button className="btn primary" disabled={!!busy || (!fixCount && !ask.trim()) || !!sendProblem(askTo, reach)} onClick={async () => { await act('ask', { text: ask, send: askTo }, 'Sent.'); setAsk(''); }}>Send the request for information{fixCount ? ` (${fixCount} item${fixCount === 1 ? '' : 's'})` : ''}</button>
         </div>
       </section>}
       {r.status === 'info' && <section className="sheet desk" style={{ marginTop: 16 }}>
@@ -62,23 +67,33 @@ export function VisaDeskPanel({ r, users, act, upload, busy, canEdit, fileUrl, r
       </section>}
 
       {active && <section className="sheet desk" style={{ marginTop: 16 }}>
-        <h2>{online ? 'Online application' : 'Embassy / VFS application'}</h2>
-        {product?.applyUrl && <p className="hint" style={{ marginTop: 0 }}>Apply at <a className="link" href={product.applyUrl} target="_blank" rel="noreferrer">{product.applyName || product.applyUrl}</a></p>}
+        <h2>{via === 'online' ? 'Online application' : via === 'provider' ? 'Application through a provider' : 'Embassy / VFS application'}</h2>
+        {product?.applyUrl && via !== 'provider' && <p className="hint" style={{ marginTop: 0 }}>Apply at <a className="link" href={product.applyUrl} target="_blank" rel="noreferrer">{product.applyName || product.applyUrl}</a></p>}
         <div className="grid">
-          <label className="fld"><span>{online ? 'Government portal' : 'Embassy or VFS centre'}</span><input value={emb.where} disabled={!canEdit || r.status === 'done'} onChange={(e) => setEmb({ ...emb, where: e.target.value })} /></label>
-          <label className="fld"><span>Application number</span><input value={emb.appRef} disabled={!canEdit || r.status === 'done'} onChange={(e) => setEmb({ ...emb, appRef: e.target.value })} /></label>
-          {!online && <>
-            <label className="fld"><span>Appointment date</span><input type="date" value={emb.appointmentDate} disabled={!canEdit || r.status === 'done'} onChange={(e) => setEmb({ ...emb, appointmentDate: e.target.value })} /></label>
-            <label className="fld"><span>Appointment place</span><input value={emb.appointmentPlace} disabled={!canEdit || r.status === 'done'} onChange={(e) => setEmb({ ...emb, appointmentPlace: e.target.value })} /></label>
+          <label className="fld"><span>How we apply</span><select value={via} disabled={locked || r.status === 'process'} onChange={(e) => setEmb({ ...emb, via: e.target.value as ApplyVia })}>{APPLY_VIA.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
+          {via === 'provider' ? <>
+            <label className="fld"><span>Provider</span><select value={emb.providerId} disabled={locked} onChange={(e) => setEmb({ ...emb, providerId: e.target.value, providerName: suppliers.find((s) => s.id === e.target.value)?.name ?? '' })}>
+              <option value="">Choose…</option>{suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
+            <label className="fld"><span>Provider’s reference</span><input value={emb.appRef} disabled={locked} onChange={(e) => setEmb({ ...emb, appRef: e.target.value })} /></label>
+            <label className="fld"><span>Provider fee per traveller (our cost)</span><input type="number" min={0} step="0.01" value={emb.providerFee ?? ''} disabled={locked} onChange={(e) => setEmb({ ...emb, providerFee: e.target.value === '' ? null : Number(e.target.value) })} /></label>
+            <label className="fld"><span>Provider invoice ref (optional)</span><input value={emb.providerInvoice} disabled={locked} onChange={(e) => setEmb({ ...emb, providerInvoice: e.target.value })} /></label>
+          </> : <>
+            <label className="fld"><span>{online ? 'Government portal' : 'Embassy or VFS centre'}</span><input value={emb.where} disabled={locked} onChange={(e) => setEmb({ ...emb, where: e.target.value })} /></label>
+            <label className="fld"><span>Application number</span><input value={emb.appRef} disabled={locked} onChange={(e) => setEmb({ ...emb, appRef: e.target.value })} /></label>
           </>}
-          <label className="fld"><span>Applied on</span><input type="date" value={emb.lodgedDate} disabled={!canEdit || r.status === 'done'} onChange={(e) => setEmb({ ...emb, lodgedDate: e.target.value })} /></label>
-          <label className="fld"><span>Government fee paid on</span><input type="date" value={emb.paidDate} disabled={!canEdit || r.status === 'done'} onChange={(e) => setEmb({ ...emb, paidDate: e.target.value })} /></label>
+          {via === 'embassy' && <>
+            <label className="fld"><span>Appointment date</span><input type="date" value={emb.appointmentDate} disabled={locked} onChange={(e) => setEmb({ ...emb, appointmentDate: e.target.value })} /></label>
+            <label className="fld"><span>Appointment place</span><input value={emb.appointmentPlace} disabled={locked} onChange={(e) => setEmb({ ...emb, appointmentPlace: e.target.value })} /></label>
+          </>}
+          <label className="fld"><span>{via === 'provider' ? 'Sent to the provider on' : 'Applied on'}</span><input type="date" value={emb.lodgedDate} disabled={!canEdit || r.status === 'done'} onChange={(e) => setEmb({ ...emb, lodgedDate: e.target.value })} /></label>
+          <label className="fld"><span>{via === 'provider' ? 'Provider paid on' : 'Government fee paid on'}</span><input type="date" value={emb.paidDate} disabled={!canEdit || r.status === 'done'} onChange={(e) => setEmb({ ...emb, paidDate: e.target.value })} /></label>
           <label className="fld"><span>Payment reference (optional)</span><input value={emb.payRef} disabled={!canEdit || r.status === 'done'} onChange={(e) => setEmb({ ...emb, payRef: e.target.value })} /></label>
           <label className="fld"><span>Decision expected</span><input type="date" value={emb.expectedDate} disabled={!canEdit || r.status === 'done'} onChange={(e) => setEmb({ ...emb, expectedDate: e.target.value })} /></label>
         </div>
+        {via === 'provider' && <p className="hint">Saving puts the provider and their fee on the booking’s visa lines as the supplier and cost; the selling price stays the same.</p>}
         {canEdit && r.status !== 'done' && <div className="dlg-actions">
           <button className="btn" disabled={!!busy || !embDirty} onClick={() => act('embassy', emb, 'Saved.')}>Save</button>
-          {r.status === 'review' && <button className="btn primary" disabled={!!busy} onClick={() => act('embassy', { ...emb, lodge: true }, 'Marked as applied: the client is told.')}>{online ? 'Application submitted online' : 'Application submitted to the embassy'}</button>}
+          {r.status === 'review' && <button className="btn primary" disabled={!!busy || (via === 'provider' && !emb.providerId)} onClick={() => act('embassy', { ...emb, lodge: true }, 'Marked as applied: the client is told.')}>{via === 'online' ? 'Application submitted online' : via === 'provider' ? 'Sent to the provider' : 'Application submitted to the embassy'}</button>}
         </div>}
       </section>}
 

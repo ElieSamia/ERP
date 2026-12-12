@@ -5,7 +5,7 @@ import { useMemo, useState } from 'react';
 import { api } from '@/lib/client';
 import { COUNTRIES } from '@/lib/countries';
 import {
-  isOnline, COND_ACTIONS, COND_FIELDS, COND_OPS, DUE_KINDS, EMPTY_REQ, ENTRIES, PURPOSES, REQ_KINDS, SECTIONS, VISA_TYPES, evaluateForm, fieldError, resolveReq, uid,
+  APPLY_VIA, isOnline, COND_ACTIONS, COND_FIELDS, COND_OPS, DUE_KINDS, EMPTY_REQ, ENTRIES, PURPOSES, REQ_KINDS, SECTIONS, VISA_TYPES, evaluateForm, fieldError, resolveReq, uid,
   type CheckStep, type Condition, type LibraryReq, type ProductReq, type ReqDef, type VisaProduct,
 } from '@/lib/visa';
 import type { Option } from '@/lib/types';
@@ -18,7 +18,7 @@ type Draft = Omit<VisaProduct, 'id'>;
 const TABS = [['details', 'Details'], ['reqs', 'Requirements'], ['conds', 'Conditions'], ['check', 'Our checklist'], ['preview', 'Preview']] as const;
 const blank = (destId: string): Draft => ({
   destId, name: '', type: 'evisa', purposes: ['tourism'], entries: 'single', validityDays: 0, stayDays: 0, procMin: 0, procMax: 0, expressOn: false, expressHours: 0, expressFee: 0,
-  price: 0, childPrice: null, childAge: 12, priceB2C: null, childPriceB2C: null, applyName: '', applyUrl: '', cost: 0, supplierId: '', passportMonths: 6, blankPages: 2, appointment: false, appointmentPlace: '', minLeadDays: 0, closures: [],
+  price: 0, childPrice: null, childAge: 12, priceB2C: null, childPriceB2C: null, applyName: '', applyUrl: '', applyVia: 'auto', cost: 0, supplierId: '', passportMonths: 6, blankPages: 2, appointment: false, appointmentPlace: '', minLeadDays: 0, closures: [],
   agencies: { mode: 'all', ids: [] }, instructions: '', active: true, reqs: [], conditions: [], checklist: [],
 });
 const strip = (p: VisaProduct): Draft => { const { id: _i, ...rest } = p; void _i; return JSON.parse(JSON.stringify(rest)); };
@@ -102,10 +102,17 @@ export function VisaProductForm({ initial, dest, library: lib0, suppliers, agenc
               {f.expressOn && <><NumberField id="v-xh" label="Express within (hours)" value={f.expressHours} disabled={lock} onChange={(v) => set('expressHours', v)} />
                 <NumberField id="v-xf" label="Express surcharge per traveller (USD)" step="0.01" value={f.expressFee} disabled={lock} onChange={(v) => set('expressFee', v)} /></>}
             </div>{costs && f.price > 0 && <p className="hint">Margin per traveller: ${(f.price - f.cost).toFixed(2)}.</p>}</section>
-            <section className="sheet"><h2>{isOnline(f.type) ? 'Where we apply (online)' : 'Where we apply (embassy or VFS)'}</h2><div className="grid">
-              <TextField id="v-an" label={isOnline(f.type) ? 'Government portal (e.g. Thailand e-Visa official website)' : 'Embassy or VFS centre'} value={f.applyName} disabled={lock} onChange={(v) => set('applyName', v)} />
-              <TextField id="v-au" label="Link (https://…)" value={f.applyUrl} disabled={lock} onChange={(v) => set('applyUrl', v)} />
-            </div><p className="hint">Shown to your team on each request{isOnline(f.type) ? ', next to the application number. eVisa, eVOA, ETA and security approvals are applied online; other types at an embassy or VFS centre.' : '. Sticker visas, visas on arrival and transit visas are applied at an embassy or VFS centre.'}</p></section>
+            {(() => {
+              const via = f.applyVia === 'auto' ? (isOnline(f.type) ? 'online' : 'embassy') : f.applyVia;
+              return (
+                <section className="sheet"><h2>How we apply</h2><div className="grid">
+                  <SelectField id="v-via" label="How we apply" value={f.applyVia} disabled={lock} options={[['auto', `By visa type (${isOnline(f.type) ? 'online' : 'embassy / VFS'})`], ...APPLY_VIA]} onChange={(v) => set('applyVia', v as Draft['applyVia'])} />
+                  {via === 'provider' && <SelectField id="v-prov" label="Provider (one of your suppliers)" value={f.supplierId} disabled={lock} options={[['', 'Choose…'], ...suppliers.map((x) => [x.id, x.name] as [string, string])]} onChange={(v) => set('supplierId', v)} />}
+                  <TextField id="v-an" label={via === 'online' ? 'Government portal (e.g. Thailand e-Visa official website)' : via === 'embassy' ? 'Embassy or VFS centre' : 'How we send it to them (e.g. their portal, email)'} value={f.applyName} disabled={lock} onChange={(v) => set('applyName', v)} />
+                  <TextField id="v-au" label="Link (https://…)" value={f.applyUrl} disabled={lock} onChange={(v) => set('applyUrl', v)} />
+                </div><p className="hint">Each request starts with this; your team can change it on the request. {via === 'provider' ? 'Through a provider: the booking line’s cost goes to that supplier.' : 'eVisa, eVOA, ETA and security approvals are applied online by default; other types at an embassy or VFS centre.'}</p></section>
+              );
+            })()}
             <section className="sheet"><h2>Passport and appointment</h2><div className="grid">
               <NumberField id="v-pm" label="Passport valid at least (months after return)" value={f.passportMonths} disabled={lock} onChange={(v) => set('passportMonths', v)} />
               <NumberField id="v-bp" label="Blank passport pages needed" value={f.blankPages} disabled={lock} onChange={(v) => set('blankPages', v)} />
