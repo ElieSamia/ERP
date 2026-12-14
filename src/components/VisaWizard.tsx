@@ -9,7 +9,7 @@ import { SelectField, TextField } from './Fields';
 import { useToast } from './Toast';
 
 type Offer = { id: string; name: string; type: string; price: number; procMin: number; procMax: number; unavailable: string };
-type Dest = { id: string; name: string; region: string; notes: string; result: string; offers: Offer[]; unavailable: Offer[] };
+type Dest = { id: string; name: string; region: string; notes: string; result: string; message: string; offers: Offer[]; unavailable: Offer[] };
 type Found = { blocked: boolean; questions: string[]; dests: Dest[] };
 
 async function post<T>(url: string, body: unknown): Promise<T> {
@@ -24,17 +24,17 @@ async function post<T>(url: string, body: unknown): Promise<T> {
  * Starting a visa request: passport and residence first, then only the destinations and visas we handle for them.
  * Used in the portal (the agency's own account) and in the ERP (our team, for an agency they choose).
  */
-export function VisaWizard({ base, open, staff, defaultResidence }: { base: string; open: string; staff?: { contact: { id: string; name: string; type: string } | null; leadId: string; leadRef: string }; defaultResidence: string }) {
+export function VisaWizard({ base, open, staff, defaultResidence, destinations }: { base: string; open: string; staff?: { contact: { id: string; name: string; type: string } | null; leadId: string; leadRef: string }; defaultResidence: string; destinations: { id: string; name: string; region: string }[] }) {
   const router = useRouter();
   const toast = useToast();
   const [client, setClient] = useState(staff?.contact ?? null);
-  const [f, setF] = useState({ contactId: staff?.contact?.id ?? '', passport: '', residence: defaultResidence || 'LB', purpose: 'tourism', travelDate: '', age: '' });
+  const [f, setF] = useState({ contactId: staff?.contact?.id ?? '', passport: '', residence: defaultResidence || 'LB', purpose: 'tourism', travelDate: '', age: '', destId: '' });
   const [holds, setHolds] = useState<string[] | null>(null);
   const [found, setFound] = useState<Found | null>(null);
   const [pick, setPick] = useState<{ dest: Dest; offer: Offer } | null>(null);
   const [go, setGo] = useState({ express: false, returnDate: '' });
   const [busy, setBusy] = useState(false);
-  const ctx = () => ({ contactId: f.contactId || undefined, passport: f.passport, residence: f.residence, purpose: f.purpose, travelDate: f.travelDate, holds, age: f.age === '' ? null : Number(f.age) });
+  const ctx = () => ({ contactId: f.contactId || undefined, passport: f.passport, residence: f.residence, purpose: f.purpose, travelDate: f.travelDate, destId: f.destId, holds, age: f.age === '' ? null : Number(f.age) });
   async function find() {
     setBusy(true); setPick(null);
     try { setFound(await post<Found>(`${base}/eligible`, ctx())); } catch (e) { toast((e as Error).message, 'err'); } finally { setBusy(false); }
@@ -58,6 +58,11 @@ export function VisaWizard({ base, open, staff, defaultResidence }: { base: stri
             {client && <span className="muted" style={{ fontSize: 12.5 }}>{client.type === 'customer' ? 'Individual customer (B2C): individual prices apply; the request is followed here, not in the portal.' : 'B2B: the request also appears in their portal.'}</span>}</div>}
           <CountrySelect id="vw-p" label="Passport they travel on" value={f.passport} onChange={(v) => { setF({ ...f, passport: v }); reset(); }} />
           <CountrySelect id="vw-r" label="Country of residence" value={f.residence} onChange={(v) => { setF({ ...f, residence: v }); reset(); }} />
+          <label className="fld"><span>Destination</span>
+            <select id="vw-d" value={f.destId} onChange={(e) => { setF({ ...f, destId: e.target.value }); reset(); }}>
+              <option value="">Any destination (show all available)</option>
+              {[...new Set(destinations.map((x) => x.region))].map((rg) => <optgroup key={rg} label={rg || 'Other'}>{destinations.filter((x) => x.region === rg).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</optgroup>)}
+            </select></label>
           <SelectField id="vw-pu" label="Purpose of travel" value={f.purpose} options={PURPOSES} onChange={(v) => { setF({ ...f, purpose: v }); reset(); }} />
           <TextField id="vw-td" label="Travel date (optional now)" type="date" value={f.travelDate} onChange={(v) => { setF({ ...f, travelDate: v }); reset(); }} />
         </div>
@@ -75,11 +80,12 @@ export function VisaWizard({ base, open, staff, defaultResidence }: { base: stri
 
       {found && <section className="sheet" style={{ marginTop: 16 }}>
         <h2>2. Destination and visa</h2>
-        {found.blocked || !found.dests.length ? <div className="empty">No visa we handle matches this passport and residence{found.questions.length ? ' yet. Answer the question above and search again' : ''}. Send us a message if you need something else.</div> : found.dests.map((d) => (
+        {found.blocked && f.destId ? <div className="empty">We don’t process visas for this passport. Send us a message if you need help.</div> : found.blocked || !found.dests.length ? <div className="empty">No visa we handle matches this passport and residence{found.questions.length ? ' yet. Answer the question above and search again' : ''}. Send us a message if you need something else.</div> : found.dests.map((d) => (
           <div key={d.id} className="vcard">
             <h3>{d.name} <span className="muted" style={{ fontWeight: 400 }}>· {d.region}</span></h3>
             {d.notes && <p className="muted" style={{ whiteSpace: 'pre-wrap', marginTop: 0 }}>{d.notes}</p>}
-            {d.result === 'notNeeded' ? <p style={{ margin: 0 }}><span className="badge">No visa needed</span> for this passport.</p>
+            {d.result === 'unavailable' ? <><p style={{ margin: 0 }}><span className="badge b-amber">Not available</span> {d.message}</p>{d.unavailable.map((o) => <div key={o.id} className="muted" style={{ fontSize: 13.5 }}>{o.name}: {o.unavailable}</div>)}</>
+              : d.result === 'notNeeded' ? <p style={{ margin: 0 }}><span className="badge">No visa needed</span> for this passport.</p>
               : d.result !== 'offered' ? <p style={{ margin: 0 }}><span className="badge b-amber">Contact us</span> Send us a message and we’ll advise.</p>
                 : <>{d.offers.map((o) => (
                   <label key={o.id} className="chk" style={{ display: 'flex', padding: '6px 0' }}>

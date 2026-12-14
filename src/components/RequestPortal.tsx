@@ -119,7 +119,8 @@ export function RequestPortal({ initial, perms, response, uploads }: { initial: 
   );
 }
 
-export function NewRequestForm() {
+/** General requests (flights, hotels, packages…). Visas are not here: they go through Visa requests, with their own checks and documents. */
+export function NewRequestForm({ visas }: { visas: boolean }) {
   const [f, setF] = useState({ type: 'hotel', title: '', destination: '', dateFrom: '', dateTo: '', adults: 2, children: 0, budget: 0, travellers: '', details: '' });
   const [busy, setBusy] = useState(false);
   const toast = useToast();
@@ -136,8 +137,9 @@ export function NewRequestForm() {
       </div>
       <div className="recpage">
         <div className="recmain">
+          {visas && <p className="hint" style={{ marginTop: 0 }}>Need a visa? Use <Link className="link" href="/portal/visas/new">Visa requests</Link>: it shows the visas available for the passport and lists the documents needed.</p>}
           <section className="sheet"><div className="grid">
-            <SelectField id="r-type" label="Service" value={f.type} options={[...SERVICE_TYPES]} onChange={(v) => setF({ ...f, type: v })} />
+            <SelectField id="r-type" label="Service" value={f.type} options={SERVICE_TYPES.filter(([k]) => k !== 'visa')} onChange={(v) => setF({ ...f, type: v })} />
             <TextField id="r-title" label="What do you need?" value={f.title} placeholder="Hotel in Paris for 2" onChange={(v) => setF({ ...f, title: v })} />
             <TextField id="r-dest" label="Destination" value={f.destination} onChange={(v) => setF({ ...f, destination: v })} />
             <NumberField id="r-budget" label="Budget, optional (USD)" step="0.01" value={f.budget} onChange={(v) => setF({ ...f, budget: v })} />

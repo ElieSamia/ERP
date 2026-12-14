@@ -49,13 +49,17 @@ export function QuoteBox({ r, hidePrice, children }: { r: Request; hidePrice?: b
 }
 
 /** The conversation between the customer and your team. "mine" is the side the viewer is on. */
-export function Thread({ messages, mine, canWrite, onSend, placeholder, alt, compose, blocked }: { messages: (Request['messages'][number] & { to?: string })[]; mine: 'customer' | 'staff'; canWrite: boolean; onSend: (t: string) => Promise<void>; placeholder: string; alt?: { label: string; send: (t: string) => Promise<void> }; /** Shown above the box, e.g. who to send to. */ compose?: ReactNode; /** Disables sending, e.g. no recipient chosen. */ blocked?: boolean }) {
+export function Thread({ messages, mine, canWrite, onSend, placeholder, alt, compose, blocked, files }: { messages: (Request['messages'][number] & { to?: string; files?: { id: string; name: string }[] })[]; mine: 'customer' | 'staff'; canWrite: boolean; onSend: (t: string) => Promise<void>; placeholder: string; alt?: { label: string; send: (t: string) => Promise<void> }; /** Shown above the box, e.g. who to send to. */ compose?: ReactNode; /** Disables sending, e.g. no recipient chosen. */ blocked?: boolean;
+  /** Files with messages: where a sent file opens, the documents a new file can replace, and the send. */
+  files?: { href: (id: string) => string; items: { value: string; label: string }[]; itemHint?: string; send: (text: string, files: File[], item: string) => Promise<void> } }) {
+  const [picked, setPicked] = useState<File[]>([]);
+  const [item, setItem] = useState('');
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   async function send() {
-    if (!text.trim()) return;
+    if (!text.trim() && !picked.length) return;
     setBusy(true);
-    try { await onSend(text); setText(''); } catch { /* the text stays so it can be sent again */ } finally { setBusy(false); }
+    try { if (files && picked.length) { await files.send(text, picked, item); setPicked([]); setItem(''); } else await onSend(text); setText(''); } catch { /* the text stays so it can be sent again */ } finally { setBusy(false); }
   }
   async function sendAlt() {
     if (!text.trim() || !alt) return;
@@ -69,7 +73,7 @@ export function Thread({ messages, mine, canWrite, onSend, placeholder, alt, com
         <ol className="thread">
           {messages.map((m, i) => m.side === 'system'
             ? <li key={i} className="msg sys"><p>{m.text} <time>{fmtDateTime(m.at)}</time></p></li>
-            : <li key={i} className={`msg ${m.side === mine ? 'mine' : ''}`}><div className="who">{m.by}{m.to && <span className="to">to {m.to}</span>}<time>{fmtDateTime(m.at)}</time></div><p className="pre">{m.text}</p></li>)}
+            : <li key={i} className={`msg ${m.side === mine ? 'mine' : ''}`}><div className="who">{m.by}{m.to && <span className="to">to {m.to}</span>}<time>{fmtDateTime(m.at)}</time></div><p className="pre">{m.text}</p>{files && m.files?.length ? <div className="msgfiles">{m.files.map((f) => <a key={f.id} className="link" href={files.href(f.id)} target="_blank" rel="noopener noreferrer">📎 {f.name}</a>)}</div> : null}</li>)}
         </ol>
       ) : <p className="muted" style={{ margin: '0 0 10px' }}>No messages yet.</p>}
       {canWrite && (
@@ -77,7 +81,14 @@ export function Thread({ messages, mine, canWrite, onSend, placeholder, alt, com
           <label className="sr" htmlFor="rq-msg">Message</label>
           {compose}
           <textarea id="rq-msg" rows={2} placeholder={placeholder} value={text} onChange={(e) => setText(e.target.value)} />
-          <button className="btn primary" onClick={send} disabled={busy || !text.trim() || blocked}>{busy ? 'Sending…' : 'Send message'}</button>
+          {files && <div className="msgattach">
+            <label className="btn ghost">📎 Attach files<input type="file" multiple accept=".pdf,.jpg,.jpeg,.png" hidden onChange={(e) => { const l = [...(e.target.files ?? [])]; e.target.value = ''; setPicked([...picked, ...l].slice(0, 5)); }} /></label>
+            {picked.map((f, i) => <span key={i} className="chipfile">{f.name}<button type="button" aria-label={`Remove ${f.name}`} onClick={() => setPicked(picked.filter((_, j) => j !== i))}>×</button></span>)}
+            {picked.length > 0 && files.items.length > 0 && <label className="fld" style={{ minWidth: 260 }}><span>These files are for</span>
+              <select value={item} onChange={(e) => setItem(e.target.value)}><option value="">Just attach them to the message</option>{files.items.map((x) => <option key={x.value} value={x.value}>Replace: {x.label}</option>)}</select></label>}
+            {picked.length > 0 && files.itemHint && <span className="muted" style={{ fontSize: 12.5 }}>{files.itemHint}</span>}
+          </div>}
+          <button className="btn primary" onClick={send} disabled={busy || (!text.trim() && !picked.length) || blocked}>{busy ? 'Sending…' : 'Send message'}</button>
           {alt && <button className="btn" onClick={sendAlt} disabled={busy || !text.trim()}>{alt.label}</button>}
         </div>
       )}

@@ -62,6 +62,22 @@ export function VisaRequestEditor({ initial, base, mode, can }: { initial: VRDet
     return [...m.values()];
   })();
 
+  // Documents a file sent with a message can replace: the agency only when we asked for information.
+  const linkable = mode === 'portal' ? r.status === 'info' && can.edit : !['done', 'cancelled'].includes(r.status);
+  const msgItems = !linkable ? [] : [
+    ...r.travellers.flatMap((t) => formFor(t).filter((it) => it.def.kind === 'document' && it.def.scope !== 'request').map((it) => ({ value: `${t.id}|${it.key}`, label: `${travellerName(t)}: ${it.label}`, fix: r.review[reviewKey(t.id, it.key)]?.state === 'fix' }))),
+    ...reqItems.filter((it) => it.def.kind === 'document').map((it) => ({ value: `|${it.key}`, label: `Whole request: ${it.label}`, fix: r.review[reviewKey('', it.key)]?.state === 'fix' })),
+  ].sort((a, b) => Number(b.fix) - Number(a.fix)).map((x) => ({ value: x.value, label: `${x.label}${x.fix ? ' (to fix)' : ''}` }));
+  async function sendFiles(text: string, files: File[], item: string) {
+    if (dirty && !(await save(true))) throw new Error('Save first.');
+    const form = new FormData();
+    form.append('text', text); form.append('item', item);
+    if (mode === 'staff') form.append('send', JSON.stringify(send));
+    for (const f of files) { const x = f.type.startsWith('image/') ? await shrink(f) : f; form.append('file', x, x.name); }
+    try { const x = await call<VRDetail & { wa?: WaLink[] }>(`${base}/requests/${r.id}/message`, 'POST', undefined, form); load(x); showWa(x.wa); toast(item ? 'Sent, and the document is replaced.' : 'Sent.'); }
+    catch (e) { fail(e); throw e; }
+  }
+
   async function save(quiet = false) {
     setBusy('save');
     try { const x = await call<VRDetail>(`${base}/requests/${r.id}`, 'PATCH', pickEdit(r)); load(x); if (!quiet) toast('Saved.'); return x; }
@@ -184,6 +200,10 @@ export function VisaRequestEditor({ initial, base, mode, can }: { initial: VRDet
           })}
           {draft && r.status === 'draft' && <div style={{ marginTop: 12 }}><button className="btn" onClick={() => setR({ ...r, travellers: [...r.travellers, blankTraveller()] })}>Add traveller</button></div>}
           {mode === 'staff' && <VisaDeskPanel product={d.product} r={r} users={d.users} suppliers={d.suppliers} reach={d.reach} act={act} busy={busy} canEdit={can.edit} fileUrl={(x) => `${base}/files/${r.id}/${x.id}`} removeFile={removeFile} fixCount={fixCount}
+            receipts={{
+              add: async (file, kind, amount) => { const form = new FormData(); form.append('file', file, file.name); form.append('kind', kind); form.append('amount', amount); setBusy('up'); try { load(await call<VRDetail>(`${base}/requests/${r.id}/receipt`, 'POST', undefined, form)); toast('Added.'); } catch (e) { fail(e); } finally { setBusy(''); } },
+              remove: async (doc) => { if (!window.confirm(`Remove ${doc.name}?`)) return; try { load(await call<VRDetail>(`${base}/receipts/${r.id}/${doc.id}`, 'DELETE')); } catch (e) { fail(e); } },
+            }}
             upload={async (travellerId, file) => { const form = new FormData(); form.append('file', file, file.name); form.append('travellerId', travellerId); setBusy('up'); try { load(await call<VRDetail>(`${base}/requests/${r.id}/visa-file`, 'POST', undefined, form)); toast('Visa uploaded.'); } catch (e) { fail(e); } finally { setBusy(''); } }} />}
           {!r.travellers.length && !draft && <div className="empty" style={{ marginTop: 16 }}>No travellers.</div>}
 
@@ -196,6 +216,8 @@ export function VisaRequestEditor({ initial, base, mode, can }: { initial: VRDet
             placeholder={mode === 'portal' ? 'Message to our visa team' : r.contactType === 'customer' ? 'Message to the customer (sent by email)' : 'Message to the agency (shown in their portal)'}
             compose={mode === 'staff' ? <><SendTo value={send} onChange={setSend} reach={d.reach} kind={r.contactType} /><WaLinks links={waList} onClose={() => setWaList([])} /></> : undefined}
             blocked={mode === 'staff' && !!sendProblem(send, d.reach)}
+            files={{ href: (id) => `${base}/files/${r.id}/${id}`, items: msgItems, send: sendFiles,
+              itemHint: mode === 'portal' ? (r.status === 'info' ? 'Choosing a document replaces the file on the request, then send it back to the visa team.' : '') : 'Choosing a document puts the file on the request for that traveller.' }}
             onSend={async (text) => {
               try {
                 const x = await call<VRDetail & { wa?: WaLink[] }>(`${base}/requests/${r.id}/message`, 'POST', mode === 'staff' ? { text, send } : { text });

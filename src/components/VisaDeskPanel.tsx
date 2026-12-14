@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { useState } from 'react';
 import { fmtDate, fmtDateTime, money } from '@/lib/constants';
-import { APPLY_VIA, VISA_FILE, travellerName, viaOf, type ApplyVia, type VisaRequest } from '@/lib/visa';
+import { APPLY_VIA, RECEIPT, RECEIPT_KINDS, VISA_FILE, travellerName, viaOf, type ApplyVia, type VisaRequest } from '@/lib/visa';
 import type { Reach } from '@/lib/visareqroutes';
 import { FilePreview } from './FilePreview';
 import { DEFAULT_SEND, SendTo, sendProblem, type SendOpts } from './VisaSendTo';
@@ -11,7 +11,8 @@ type Act = (path: string, body?: unknown, ok?: string) => Promise<void>;
 const today = () => new Date().toISOString().slice(0, 10);
 
 /** Our side of a visa request: accept, assignment, embassy step, outcomes and visa files, checklist and internal notes. */
-export function VisaDeskPanel({ r, users, act, upload, busy, canEdit, fileUrl, removeFile, fixCount, product, suppliers, reach }: {
+export function VisaDeskPanel({ r, users, act, upload, busy, canEdit, fileUrl, removeFile, fixCount, product, suppliers, reach, receipts }: {
+  receipts: { add: (file: File, kind: string, amount: string) => Promise<void>; remove: (d: VisaRequest['docs'][number]) => void };
   product: { applyName?: string; applyUrl?: string } | null; suppliers: { id: string; name: string }[]; reach: Reach | null;
   r: VisaRequest; users: { id: string; name: string }[]; act: Act; upload: (travellerId: string, file: File) => Promise<void>; busy: string; canEdit: boolean;
   fileUrl: (d: { id: string }) => string; removeFile: (d: VisaRequest['docs'][number]) => void; fixCount: number;
@@ -26,6 +27,8 @@ export function VisaDeskPanel({ r, users, act, upload, busy, canEdit, fileUrl, r
   const [oc, setOc] = useState<Record<string, { result: string; visaNo: string; validFrom: string; validTo: string; reason: string }>>(
     Object.fromEntries(r.travellers.map((t) => [t.id, { result: r.outcomes[t.id]?.result ?? '', visaNo: r.outcomes[t.id]?.visaNo ?? '', validFrom: r.outcomes[t.id]?.validFrom ?? '', validTo: r.outcomes[t.id]?.validTo ?? '', reason: r.outcomes[t.id]?.reason ?? '' }])));
   const [note, setNote] = useState('');
+  const [rc, setRc] = useState({ kind: 'govfee', amount: '' });
+  const [tell, setTell] = useState<Record<string, boolean>>({});
   const active = ['review', 'info', 'process', 'done'].includes(r.status);
   const embDirty = JSON.stringify(emb) !== JSON.stringify({ ...r.embassy, via: viaOf(r) });
   if (!['submitted', 'review', 'info', 'process', 'done'].includes(r.status)) return null;
@@ -82,14 +85,23 @@ export function VisaDeskPanel({ r, users, act, upload, busy, canEdit, fileUrl, r
             <label className="fld"><span>Application number</span><input value={emb.appRef} disabled={locked} onChange={(e) => setEmb({ ...emb, appRef: e.target.value })} /></label>
           </>}
           {via === 'embassy' && <>
-            <label className="fld"><span>Appointment date</span><input type="date" value={emb.appointmentDate} disabled={locked} onChange={(e) => setEmb({ ...emb, appointmentDate: e.target.value })} /></label>
+            <label className="fld"><span>Appointment date</span><input type="date" min={r.acceptedAt.slice(0, 10) || undefined} value={emb.appointmentDate} disabled={locked} onChange={(e) => setEmb({ ...emb, appointmentDate: e.target.value })} /></label>
             <label className="fld"><span>Appointment place</span><input value={emb.appointmentPlace} disabled={locked} onChange={(e) => setEmb({ ...emb, appointmentPlace: e.target.value })} /></label>
           </>}
-          <label className="fld"><span>{via === 'provider' ? 'Sent to the provider on' : 'Applied on'}</span><input type="date" value={emb.lodgedDate} disabled={!canEdit || r.status === 'done'} onChange={(e) => setEmb({ ...emb, lodgedDate: e.target.value })} /></label>
-          <label className="fld"><span>{via === 'provider' ? 'Provider paid on' : 'Government fee paid on'}</span><input type="date" value={emb.paidDate} disabled={!canEdit || r.status === 'done'} onChange={(e) => setEmb({ ...emb, paidDate: e.target.value })} /></label>
+          <label className="fld"><span>{via === 'provider' ? 'Sent to the provider on' : 'Applied on'}</span><input type="date" max={today()} value={emb.lodgedDate} disabled={!canEdit || r.status === 'done'} onChange={(e) => setEmb({ ...emb, lodgedDate: e.target.value })} /></label>
+          <label className="fld"><span>{via === 'provider' ? 'Provider paid on' : 'Government fee paid on'}</span><input type="date" max={today()} value={emb.paidDate} disabled={!canEdit || r.status === 'done'} onChange={(e) => setEmb({ ...emb, paidDate: e.target.value })} /></label>
           <label className="fld"><span>Payment reference (optional)</span><input value={emb.payRef} disabled={!canEdit || r.status === 'done'} onChange={(e) => setEmb({ ...emb, payRef: e.target.value })} /></label>
-          <label className="fld"><span>Decision expected</span><input type="date" value={emb.expectedDate} disabled={!canEdit || r.status === 'done'} onChange={(e) => setEmb({ ...emb, expectedDate: e.target.value })} /></label>
+          <label className="fld"><span>Decision expected</span><input type="date" min={emb.lodgedDate || undefined} value={emb.expectedDate} disabled={!canEdit || r.status === 'done'} onChange={(e) => setEmb({ ...emb, expectedDate: e.target.value })} /></label>
         </div>
+        <h3 style={{ marginTop: 14 }}>Receipts and invoices</h3>
+        <p className="hint" style={{ marginTop: 0 }}>Only your team sees these. They are kept when the travellers’ documents are deleted, and a copy goes to the booking’s documents for accounts.</p>
+        {r.docs.filter((x) => x.reqKey === RECEIPT).map((x) => <div key={x.id}><span className="muted" style={{ fontSize: 13 }}>{RECEIPT_KINDS.find(([k]) => k === x.kind)?.[1] ?? 'Receipt'}{x.amount != null ? ` · ${money(x.amount)}` : ''}</span>
+          <FilePreview file={x} url={fileUrl(x)} onRemove={canEdit ? () => receipts.remove(x) : undefined} /></div>)}
+        {canEdit && <div className="grid">
+          <label className="fld"><span>What it is</span><select value={rc.kind} onChange={(e) => setRc({ ...rc, kind: e.target.value })}>{RECEIPT_KINDS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
+          <label className="fld"><span>Amount (optional)</span><input type="number" min={0} step="0.01" value={rc.amount} onChange={(e) => setRc({ ...rc, amount: e.target.value })} /></label>
+          <label className="fld wide"><span>Upload (PDF, JPG or PNG, up to 4 MB)</span><input type="file" accept=".pdf,.jpg,.jpeg,.png" disabled={!!busy} onChange={async (e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) { await receipts.add(f, rc.kind, rc.amount); setRc({ ...rc, amount: '' }); } }} /></label>
+        </div>}
         {via === 'provider' && <p className="hint">Saving puts the provider and their fee on the booking’s visa lines as the supplier and cost; the selling price stays the same.</p>}
         {canEdit && r.status !== 'done' && <div className="dlg-actions">
           <button className="btn" disabled={!!busy || !embDirty} onClick={() => act('embassy', emb, 'Saved.')}>Save</button>
@@ -114,14 +126,22 @@ export function VisaDeskPanel({ r, users, act, upload, busy, canEdit, fileUrl, r
                 {o.result === 'approved' && <>
                   <label className="fld"><span>Visa number</span><input value={o.visaNo} disabled={!canEdit} onChange={(e) => set({ visaNo: e.target.value })} /></label>
                   <label className="fld"><span>Valid from</span><input type="date" value={o.validFrom} disabled={!canEdit} onChange={(e) => set({ validFrom: e.target.value })} /></label>
-                  <label className="fld"><span>Valid until</span><input type="date" value={o.validTo} disabled={!canEdit} onChange={(e) => set({ validTo: e.target.value })} /></label>
+                  <label className="fld"><span>Valid until</span><input type="date" min={o.validFrom || undefined} value={o.validTo} disabled={!canEdit} onChange={(e) => set({ validTo: e.target.value })} /></label>
                 </>}
                 {o.result === 'refused' && <label className="fld wide"><span>Reason (the embassy’s, if given)</span><input value={o.reason} disabled={!canEdit} onChange={(e) => set({ reason: e.target.value })} /></label>}
               </div>
-              {canEdit && (o.result || saved) && <div className="dlg-actions"><button className="btn primary" disabled={!!busy} onClick={() => act('outcome', { travellerId: t.id, ...o }, o.result ? 'Outcome saved: the client is told.' : 'Outcome removed.')}>{o.result ? 'Save the outcome' : 'Remove the outcome'}</button></div>}
+              {canEdit && (o.result || saved) && (() => {
+                const changed = !!o.result && saved?.result !== o.result;
+                const notify = !!o.result && (tell[t.id] ?? changed);
+                return <div className="dlg-actions">
+                  {o.result && <label className="chk" title="Ticked when the result is new or changes; corrections save quietly"><input type="checkbox" checked={notify} onChange={(e) => setTell({ ...tell, [t.id]: e.target.checked })} />Tell the client</label>}
+                  <button className="btn primary" disabled={!!busy} onClick={async () => { await act('outcome', { travellerId: t.id, ...o, notify }, !o.result ? 'Outcome removed.' : notify ? 'Outcome saved: the client is told.' : 'Outcome saved.'); setTell((cur) => { const n = { ...cur }; delete n[t.id]; return n; }); }}>{o.result ? 'Save the outcome' : 'Remove the outcome'}</button>
+                </div>;
+              })()}
             </div>
           );
         })}
+        {r.travellers.length > 1 && <p className="hint">Several travellers: untick “Tell the client” while saving each one; the last save sends one email with everyone’s result.</p>}
         <p className="hint">When every traveller has an outcome, the request is completed and its opportunity is won (or lost if all were refused). Refusals keep the fee by default; issue a credit note from the invoice if you refund.</p>
       </section>}
 
