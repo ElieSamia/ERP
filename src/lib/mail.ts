@@ -63,11 +63,13 @@ const esc = (t: string) => t.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&
  * Built entirely from tables with bgcolor, which is what Outlook for Windows needs to draw it as one card;
  * Gmail, Apple Mail and phones draw it the same way.
  */
-export async function layout(o: { heading: string; paragraphs: string[]; button?: { text: string; url: string }; footer?: string }) {
+export async function layout(o: { heading: string; paragraphs: string[]; button?: { text: string; url: string }; footer?: string; /** A short summary box: label and value rows. */ details?: [string, string][] }) {
   const company = await getCompany();
   const font = "font-family:-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
   const logo = await logoTag(company.name || '');
   const body = o.paragraphs.map((p) => `<p style="margin:0 0 14px;${font};font-size:15px;line-height:1.55;color:#17201f">${esc(p).replace(/\n/g, '<br>')}</p>`).join('');
+  const det = o.details?.length ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#f5f8f7" style="background:#f5f8f7;border:1px solid #dde5e3;border-radius:8px;margin:0 0 16px">`
+    + o.details.map(([k, v]) => `<tr><td valign="top" style="padding:7px 12px;${font};font-size:13px;line-height:1.45;color:#5b6b6a;white-space:nowrap">${esc(k)}</td><td style="padding:7px 12px 7px 0;${font};font-size:14px;line-height:1.45;color:#17201f">${esc(v).replace(/\n/g, '<br>')}</td></tr>`).join('') + `</table>` : '';
   const btn = o.button ? `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:20px 0 16px"><tr>`
     + `<td bgcolor="#0F6E66" style="background:#0F6E66;border-radius:8px;padding:11px 20px;mso-line-height-rule:exactly;line-height:20px">`
     + `<a href="${esc(o.button.url)}" target="_blank" style="${font};font-size:15px;font-weight:600;line-height:20px;mso-line-height-rule:exactly;color:#ffffff;text-decoration:none"><span style="color:#ffffff">${esc(o.button.text)}</span></a>`
@@ -79,11 +81,11 @@ export async function layout(o: { heading: string; paragraphs: string[]; button?
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#f2f5f4" style="background:#f2f5f4"><tr><td align="center" style="padding:24px 12px">
 <table role="presentation" width="560" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:560px">
 <tr><td bgcolor="#ffffff" style="background:#ffffff;border:1px solid #dde5e3;border-radius:12px;padding:26px 24px">${logo}
-<h1 style="margin:0 0 16px;${font};font-size:19px;line-height:1.3;color:#17201f">${esc(o.heading)}</h1>${body}${btn}
+<h1 style="margin:0 0 16px;${font};font-size:19px;line-height:1.3;color:#17201f">${esc(o.heading)}</h1>${det}${body}${btn}
 </td></tr>
 <tr><td style="padding:14px 4px;${font};font-size:12.5px;line-height:1.5;color:#5b6b6a">${foot}</td></tr>
 </table></td></tr></table></body></html>`;
-  const text = [o.heading, '', ...o.paragraphs, ...(o.button ? ['', `${o.button.text}: ${o.button.url}`] : []), '', company.name || ''].join('\n');
+  const text = [o.heading, '', ...(o.details ?? []).map(([k, v]) => `${k}: ${v.replace(/\n/g, ', ')}`), ...(o.details?.length ? [''] : []), ...o.paragraphs, ...(o.button ? ['', `${o.button.text}: ${o.button.url}`] : []), '', company.name || ''].join('\n');
   return { html, text };
 }
 
@@ -101,12 +103,12 @@ export type MailResult = { sent: boolean; error?: string };
  * Sends one email and records it in the email log. Never throws: a mail problem must not break the action that
  * triggered it, so callers get { sent, error } and decide what to tell the user.
  */
-export async function sendMail(m: { to: string | string[]; subject: string; html: string; text: string; kind: string; ref?: { model: string; id: string }; replyTo?: string }): Promise<MailResult> {
+export async function sendMail(m: { to: string | string[]; subject: string; html: string; text: string; kind: string; ref?: { model: string; id: string }; replyTo?: string; /** Files sent with the email (not kept in the log, so a resend goes without them). */ attachments?: { filename: string; content: Buffer; contentType: string }[] }): Promise<MailResult> {
   const to = (Array.isArray(m.to) ? m.to : [m.to]).map((x) => x.trim()).filter(Boolean);
   const log = async (status: 'sent' | 'failed' | 'skipped', error?: string) => {
     // A failed email keeps its content, so it can be resent from the log once the problem is fixed.
     const keep = status === 'failed' ? { html: m.html, text: m.text, replyTo: m.replyTo ?? null } : {};
-    await (await db()).collection('emails').insertOne({ at: new Date(), to, subject: m.subject, kind: m.kind, ref: m.ref ?? null, status, error: error ?? null, ...keep }).catch(() => null);
+    await (await db()).collection('emails').insertOne({ at: new Date(), to, subject: m.subject, kind: m.kind, files: m.attachments?.map((a) => a.filename) ?? [], ref: m.ref ?? null, status, error: error ?? null, ...keep }).catch(() => null);
   };
   if (!to.length) return { sent: false, error: 'No email address.' };
   const s = await stored();
@@ -115,7 +117,7 @@ export async function sendMail(m: { to: string | string[]; subject: string; html
     const t = nodemailer.createTransport({ host: s.host, port: s.port, secure: s.secure, auth: { user: s.user, pass: decrypt(s.passEnc) }, connectionTimeout: 15000, greetingTimeout: 10000, socketTimeout: 20000 });
     await t.sendMail({
       from: { name: s.fromName || (await getCompany()).name || s.fromEmail, address: s.fromEmail }, to, subject: m.subject, html: m.html, text: m.text,
-      replyTo: m.replyTo || s.replyTo || undefined,
+      replyTo: m.replyTo || s.replyTo || undefined, attachments: m.attachments,
     });
     await log('sent');
     return { sent: true };

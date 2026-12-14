@@ -7,7 +7,7 @@ import { logActivity } from './activity';
 import { todayISO } from './constants';
 import { putFile } from './filestore';
 import { getProduct, visaSettings } from './visadb';
-import { MAX_UPLOAD_MB, MIME, VISA_FILE, fmtD, isOnline, reviewKey, viaOf, travellerName, type VStep, type VisaRequest } from './visa';
+import { MAX_UPLOAD_MB, MIME, RECEIPT, RECEIPT_KINDS, VISA_FILE, fmtD, isOnline, reviewKey, viaOf, travellerName, type VStep, type VisaRequest } from './visa';
 import { VR, addVRMessage, checkVR, getVR, notifyVR, syncLead, toVR } from './visareq';
 
 /**
@@ -202,6 +202,11 @@ export async function embassyVR(id: string, x: z.infer<typeof embassySchema>, by
     } else if (lodge) throw new HttpError(400, 'Choose the provider before marking it as sent.');
   } else { embassy.providerId = ''; embassy.providerFee = null; embassy.providerInvoice = ''; }
   if (lodge && !embassy.lodgedDate) embassy.lodgedDate = todayISO();
+  const now = todayISO(), appliedLbl = via === 'provider' ? 'Sent to the provider on' : 'Applied on';
+  if (embassy.lodgedDate && embassy.lodgedDate > now) throw new HttpError(400, `${appliedLbl} can’t be in the future.`);
+  if (embassy.paidDate && embassy.paidDate > now) throw new HttpError(400, `${via === 'provider' ? 'Provider paid on' : 'Government fee paid on'} can’t be in the future.`);
+  if (embassy.expectedDate && embassy.lodgedDate && embassy.expectedDate < embassy.lodgedDate) throw new HttpError(400, `Decision expected can’t be before the “${appliedLbl}” date.`);
+  if (embassy.appointmentDate && r.acceptedAt && embassy.appointmentDate < r.acceptedAt.slice(0, 10)) throw new HttpError(400, 'The appointment can’t be before the request was accepted.');
   const set: Record<string, unknown> = { embassy: { ...embassy, providerName } };
   if (lodge) { if (r.status !== 'review') throw new HttpError(409, 'Only a request under review can be marked as applied.'); set.status = 'process'; }
   await d.collection(VR).updateOne({ _id: new ObjectId(id) }, { $set: set });
@@ -235,6 +240,42 @@ export async function embassyVR(id: string, x: z.infer<typeof embassySchema>, by
   return toVR(await getVR(id));
 }
 
+/* ---------- receipts and invoices for the application (staff only) ---------- */
+/**
+ * A government fee receipt, provider invoice or other proof of payment. Kept after the travellers' documents are
+ * deleted, never shown in the portal, and copied to the booking's documents (not shared) for accounts.
+ */
+export async function addReceipt(id: string, form: FormData, by: string) {
+  const r = toVR(await getVR(id));
+  if (!['review', 'info', 'process', 'done'].includes(r.status)) throw new HttpError(409, 'Accept the request first.');
+  const file = form.get('file'), kind = String(form.get('kind') || 'other');
+  const amt = String(form.get('amount') ?? '').trim(), amount = amt === '' ? null : Number(amt);
+  if (!(file instanceof File) || !file.size) throw new HttpError(400, 'Choose a file.');
+  if (!RECEIPT_KINDS.some(([k]) => k === kind)) throw new HttpError(400, 'Choose what the file is.');
+  if (amount != null && (!Number.isFinite(amount) || amount < 0)) throw new HttpError(400, 'Use a valid amount.');
+  if (![...MIME.pdf, ...MIME.jpg, ...MIME.png].includes(file.type)) throw new HttpError(415, 'Upload a PDF, JPG or PNG.');
+  if (file.size > MAX_UPLOAD_MB * 1024 * 1024) throw new HttpError(413, `The file is over ${MAX_UPLOAD_MB} MB.`);
+  const { storeVRFile } = await import('./visareq');
+  await storeVRFile(id, file, { reqKey: RECEIPT, travellerId: '', by, kind, amount });
+  const what = RECEIPT_KINDS.find(([k]) => k === kind)?.[1] ?? 'Receipt';
+  if (r.bookingId && ObjectId.isValid(r.bookingId)) {
+    const pathname = await putFile(`bookings/${r.bookingId}/${file.name.replace(/[^\w.\-]+/g, '_').slice(-80)}`, file);
+    await (await db()).collection('bookings').updateOne({ _id: new ObjectId(r.bookingId) }, { $push: { docs: { id: randomUUID(), kind: 'other', traveller: `${what} · ${r.ref}`, name: file.name.slice(0, 160), size: file.size, type: file.type, pathname, at: iso(), by, shared: 'no' } } } as never);
+  }
+  await logActivity('visarequest', id, by, `${what} added: ${file.name}${amount != null ? ` (${amount})` : ''}.`);
+  return toVR(await getVR(id));
+}
+export async function removeReceipt(id: string, docId: string, by: string) {
+  const raw = await getVR(id);
+  const doc = ((raw.docs as { id: string; reqKey: string; name: string; pathname?: string }[]) ?? []).find((x) => x.id === docId && x.reqKey === RECEIPT);
+  if (!doc) throw new HttpError(404, 'File not found.');
+  const { delFiles } = await import('./filestore');
+  if (doc.pathname) await delFiles([doc.pathname]);
+  await (await db()).collection(VR).updateOne({ _id: raw._id }, { $pull: { docs: { id: docId } } } as never);
+  await logActivity('visarequest', id, by, `Receipt removed: ${doc.name}. The copy on the booking stays.`);
+  return toVR(await getVR(id));
+}
+
 /* ---------- the visa file and the outcome ---------- */
 export async function addVisaFile(id: string, form: FormData, by: string) {
   const r = toVR(await getVR(id));
@@ -252,6 +293,7 @@ export async function addVisaFile(id: string, form: FormData, by: string) {
 export const outcomeSchema = z.object({
   travellerId: z.string().min(1), result: z.enum(['approved', 'refused', '']), visaNo: z.string().trim().max(60).default(''),
   validFrom: date, validTo: date, reason: z.string().trim().max(1000).default(''),
+  /** Email the client. Default: only when the result is new or changes, not for corrections. */ notify: z.boolean().optional(),
 });
 export async function outcomeVR(id: string, x: z.infer<typeof outcomeSchema>, by: string) {
   const r = toVR(await getVR(id));
@@ -263,7 +305,7 @@ export async function outcomeVR(id: string, x: z.infer<typeof outcomeSchema>, by
   if (!x.result) delete outcomes[t.id];
   else {
     if (x.result === 'approved' && !r.docs.some((dd) => dd.reqKey === VISA_FILE && dd.travellerId === t.id)) throw new HttpError(400, `Upload ${travellerName(t)}’s visa first.`);
-    if (x.result === 'approved' && x.validFrom && x.validTo && x.validTo < x.validFrom) throw new HttpError(400, 'The visa’s end date is before its start date.');
+    if (x.result === 'approved' && x.validFrom && x.validTo && x.validTo <= x.validFrom) throw new HttpError(400, '“Valid until” must be after “Valid from”.');
     if (x.result === 'refused' && x.reason.length < 3) throw new HttpError(400, 'Record the reason for the refusal (the embassy’s, if given).');
     outcomes[t.id] = { result: x.result, visaNo: x.visaNo, validFrom: x.validFrom, validTo: x.validTo, reason: x.reason, at: iso(), by };
   }
@@ -271,10 +313,13 @@ export async function outcomeVR(id: string, x: z.infer<typeof outcomeSchema>, by
   const set: Record<string, unknown> = { outcomes, status: all ? 'done' : 'process' };
   if (all) set.closedAt = new Date();
   await d.collection(VR).updateOne({ _id: new ObjectId(id) }, all ? { $set: set } : { $set: set, $unset: { closedAt: '' } });
-  const text = !x.result ? `Outcome for ${travellerName(t)} removed.` : x.result === 'approved' ? `Visa approved for ${travellerName(t)}${x.visaNo ? ` (no. ${x.visaNo})` : ''}${x.validTo ? `, valid until ${fmtD(x.validTo)}` : ''}.` : `Visa refused for ${travellerName(t)}: ${x.reason}`;
+  const prev = r.outcomes[t.id];
+  const changed = !!x.result && prev?.result !== x.result;
+  const notify = !!x.result && (x.notify ?? changed);
+  const text = !x.result ? `Outcome for ${travellerName(t)} removed.` : !changed ? `Outcome details updated for ${travellerName(t)}.` : x.result === 'approved' ? `Visa approved for ${travellerName(t)}${x.visaNo ? ` (no. ${x.visaNo})` : ''}${x.validTo ? `, valid until ${fmtD(x.validTo)}` : ''}.` : `Visa refused for ${travellerName(t)}: ${x.reason}`;
   await addVRMessage(id, 'system', '', text);
   await logActivity('visarequest', id, by, text);
-  if (x.result) notifyVR(id, 'outcome');
+  if (notify) notifyVR(id, 'outcome');
   if (all) {
     const approved = r.travellers.filter((y) => outcomes[y.id].result === 'approved').length;
     await addVRMessage(id, 'system', '', `Completed: ${approved} of ${r.travellers.length} visa${r.travellers.length === 1 ? '' : 's'} approved.`);
@@ -320,10 +365,11 @@ export async function purgeVisaDocs() {
   let n = 0;
   for (const r of await d.collection(VR).find({ status: { $in: ['done', 'cancelled'] }, purgedAt: { $exists: false }, $or: [{ closedAt: { $lte: before } }, { cancelledAt: { $lte: before } }] }).limit(200).toArray()) {
     const docs = (r.docs as { reqKey: string; pathname?: string }[]) ?? [];
-    const gone = docs.filter((x) => x.reqKey !== VISA_FILE);
+    const keep = (x: { reqKey: string }) => x.reqKey === VISA_FILE || x.reqKey === RECEIPT;
+    const gone = docs.filter((x) => !keep(x));
     await delFiles(gone.map((x) => x.pathname!).filter(Boolean));
-    await d.collection(VR).updateOne({ _id: r._id }, { $set: { docs: docs.filter((x) => x.reqKey === VISA_FILE), purgedAt: new Date() } });
-    await logActivity('visarequest', String(r._id), 'Retention', `${gone.length} document(s) deleted ${days} days after closing; visas kept.`);
+    await d.collection(VR).updateOne({ _id: r._id }, { $set: { docs: docs.filter(keep), purgedAt: new Date() } });
+    await logActivity('visarequest', String(r._id), 'Retention', `${gone.length} document(s) deleted ${days} days after closing; visas and receipts kept.`);
     n++;
   }
   return n;

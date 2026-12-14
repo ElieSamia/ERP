@@ -319,6 +319,11 @@ export const VR_BADGE: Record<string, string> = { draft: '', approval: 'b-amber'
 /** Statuses in which the client can still change answers and files (a draft, or when we asked for information). */
 export const EDITABLE: string[] = ['draft', 'info'];
 export const VISA_FILE = '__visa';
+/** Files sent with a message (not tied to a requirement). */
+export const MSG_FILE = '__msg';
+/** Our receipts and invoices for the application: staff only, kept after the documents are deleted. */
+export const RECEIPT = '__receipt';
+export const RECEIPT_KINDS = [['govfee', 'Government fee receipt'], ['provider', 'Provider invoice'], ['other', 'Other']] as const;
 export type VOutcome = { result: 'approved' | 'refused'; visaNo: string; validFrom: string; validTo: string; reason: string; at: string; by: string };
 export type VStep = { id: string; title: string; dueKind: string; days: number; due: string; userId: string; userName: string; roleId: string; followUp: boolean; done: boolean; doneAt: string; doneBy: string };
 export type ApplyVia = 'online' | 'embassy' | 'provider';
@@ -341,8 +346,8 @@ export const VIA_STATUS: Record<ApplyVia, string> = { online: 'Applied online, w
 export const statusText = (r: { status: string; productType: string; embassy?: { via?: string } }) =>
   r.status === 'process' ? VIA_STATUS[viaOf(r)] : VR_STATES.find(([k]) => k === r.status)?.[1] ?? r.status;
 export type VTraveller = { id: string; givenName: string; familyName: string; bornOn: string; gender: string; passportNumber: string; passportExpiry: string; answers: Record<string, string> };
-export type VDoc = { id: string; reqKey: string; travellerId: string; name: string; size: number; type: string; at: string; by: string; fromPortal?: boolean };
-export type VMessage = { at: string; by: string; side: 'customer' | 'staff' | 'system'; text: string; /** Who it was sent to and how, e.g. “the agency · email, WhatsApp”. */ to?: string };
+export type VDoc = { id: string; reqKey: string; travellerId: string; name: string; size: number; type: string; at: string; by: string; fromPortal?: boolean; /** Receipts: the kind and amount. */ kind?: string; amount?: number | null };
+export type VMessage = { at: string; by: string; side: 'customer' | 'staff' | 'system'; text: string; /** Who it was sent to and how, e.g. “the agency · email, WhatsApp”. */ to?: string; /** Files sent with it (ids of docs on the request). */ files?: { id: string; name: string }[] };
 export type VPriceLine = { travellerId: string; name: string; base: number; child: boolean; surcharge: number; express: number; total: number };
 export type VisaRequest = {
   id: string; ref: string; contactId: string; contactName: string; contactType: string; source: 'portal' | 'staff'; createdById: string; createdBy: string;
@@ -353,7 +358,7 @@ export type VisaRequest = {
   status: VRStatus; approval: { by: string; at: string; skipped?: boolean; reason?: string } | null; rejected: { by: string; at: string; reason: string } | null;
   messages: VMessage[]; price: { lines: VPriceLine[]; total: number } | null; createdAt: string; submittedAt: string;
   /* The visa desk (11.2). Steps, internal notes, booking and invoice are never sent to the portal. */
-  assignedId: string; assignedName: string; acceptedAt: string; review: Record<string, { state: 'ok' | 'fix'; note: string }>;
+  assignedId: string; assignedName: string; acceptedAt: string; review: Record<string, { state: 'ok' | 'fix'; note: string; /** The agency sent a new file for it from the messages. */ replaced?: boolean }>;
   embassy: VEmbassy; outcomes: Record<string, VOutcome>; steps: VStep[]; notes: VMessage[]; bookingId: string; bookingRef: string; invoiceId: string; closedAt: string; purgedAt: string;
 };
 export const reviewKey = (travellerId: string, reqKey: string) => `${travellerId || 'request'}|${reqKey}`;

@@ -31,6 +31,17 @@ export async function delFiles(paths: string[]) {
   if (dir) for (const p of loc) await fs.rm(path.join(dir, p.slice(6)), { force: true }).catch(() => null);
   if (blob.length && storageReady()) await del(blob, storeOpts()).catch((e) => console.error('Could not delete files', e));
 }
+/** A stored file's bytes, e.g. to attach it to an email. */
+export async function readStored(p: string): Promise<Buffer> {
+  if (p.startsWith('local:')) {
+    const dir = process.env.LOCAL_FILES_DIR;
+    if (!dir) throw new HttpError(404, 'File not found.');
+    return fs.readFile(path.join(dir, p.slice(6)));
+  }
+  const res = await get(p, { access: 'private', ...storeOpts() });
+  if (!res || res.statusCode !== 200) throw new HttpError(404, 'File not found in storage.');
+  return Buffer.from(await new Response(res.stream).arrayBuffer());
+}
 export async function fileResponse(p: string, name: string, type: string, download: boolean) {
   const headers = {
     'Content-Type': type, 'Content-Disposition': `${download ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(name)}`,

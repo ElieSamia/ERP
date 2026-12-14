@@ -11,7 +11,7 @@ import { delFiles, fileResponse, putFile } from './filestore';
 import { getDest, getProduct, listGroups, listLibrary, listRules, visaSettings, C } from './visadb';
 import {
   MAX_UPLOAD_MB, MIME, PURPOSES, VR_STATES, answerMap, answerOf, decideDestination, effectiveReqs, evaluateForm, fieldError, groupMap, productBlock, travellerCtx, travellerName,
-  EDITABLE, EMPTY_EMBASSY, VISA_FILE, fmtD, overOf, viaOf, type VStep, type FormItem, type LibraryReq, type ProductReq, type Rule, type VDoc, type VPriceLine, type VTraveller, type VisaProduct, type VisaRequest,
+  EDITABLE, EMPTY_EMBASSY, VISA_FILE, MSG_FILE, RECEIPT, reviewKey, fmtD, overOf, viaOf, type VStep, type FormItem, type LibraryReq, type ProductReq, type Rule, type VDoc, type VPriceLine, type VTraveller, type VisaProduct, type VisaRequest,
 } from './visa';
 
 /** Visa requests: drafts built by an agency (portal) or by our team for an agency, the agency's optional approval, and submission. */
@@ -28,7 +28,7 @@ export function toVR(r: WithId<Document>): VisaRequest {
     purpose: String(r.purpose ?? ''), destId: String(r.destId), destName: String(r.destName ?? ''), productId: String(r.productId), productName: String(r.productName ?? ''), productType: String(r.productType ?? ''),
     express: !!r.express, travelDate: String(r.travelDate ?? ''), returnDate: String(r.returnDate ?? ''), travellers: (r.travellers as VTraveller[]) ?? [], answers: (r.answers as Record<string, string>) ?? {},
     docs: ((r.docs as Stored[]) ?? []).map(({ pathname: _p, ...d }) => { void _p; return d; }), status: r.status, approval: r.approval ?? null, rejected: r.rejected ?? null,
-    messages: ((r.messages as { at: unknown; by: string; side: 'customer' | 'staff' | 'system'; text: string; to?: string }[]) ?? []).map((m) => ({ ...m, at: iso(m.at) })),
+    messages: ((r.messages as { at: unknown; by: string; side: 'customer' | 'staff' | 'system'; text: string; to?: string; files?: { id: string; name: string }[] }[]) ?? []).map((m) => ({ ...m, at: iso(m.at) })),
     price: r.price ?? null, createdAt: iso(r.createdAt), submittedAt: iso(r.submittedAt ?? ''),
     assignedId: String(r.assignedId ?? ''), assignedName: String(r.assignedName ?? ''), acceptedAt: iso(r.acceptedAt ?? ''), review: r.review ?? {},
     embassy: { ...EMPTY_EMBASSY, ...(r.embassy ?? {}) }, outcomes: r.outcomes ?? {}, steps: (r.steps as VStep[]) ?? [],
@@ -46,12 +46,15 @@ async function nextRef() {
   const r = await (await db()).collection<{ _id: string; seq: number }>('counters').findOneAndUpdate({ _id: 'visaRequest' }, { $inc: { seq: 1 } }, { upsert: true, returnDocument: 'after' });
   return `VIS-${String(r?.seq ?? 1).padStart(4, '0')}`;
 }
-export async function addVRMessage(id: string, side: 'customer' | 'staff' | 'system', by: string, text: string, to = '') {
-  await (await db()).collection(VR).updateOne({ _id: new ObjectId(id) }, { $push: { messages: { at: new Date(), by, side, text, ...(to ? { to } : {}) } } } as never);
+export async function addVRMessage(id: string, side: 'customer' | 'staff' | 'system', by: string, text: string, to = '', files: { id: string; name: string }[] = []) {
+  await (await db()).collection(VR).updateOne({ _id: new ObjectId(id) }, { $push: { messages: { at: new Date(), by, side, text, ...(to ? { to } : {}), ...(files.length ? { files } : {}) } } } as never);
 }
 
 /** What the agency sees: no internal steps, notes, booking or invoice links. */
-export const forPortal = (r: VisaRequest): VisaRequest => ({ ...r, steps: [], notes: [], bookingId: '', bookingRef: '', invoiceId: '', assignedId: '' });
+export const forPortal = (r: VisaRequest): VisaRequest => ({
+  ...r, steps: [], notes: [], bookingId: '', bookingRef: '', invoiceId: '', assignedId: '', docs: r.docs.filter((d) => d.reqKey !== RECEIPT),
+  embassy: { ...r.embassy, providerId: '', providerName: '', providerFee: null, providerInvoice: '', payRef: '' },
+});
 
 /* ---------- who may do what in the portal ---------- */
 export type PortalWho = { userId: string; name: string; contactId: string; contactName: string; perms: Perms };
@@ -98,6 +101,7 @@ export const startSchema = z.object({
   purpose: z.enum(PURPOSES.map(([k]) => k) as [string, ...string[]]).default('tourism'),
   holds: z.array(z.string().toUpperCase().refine(isCountry)).nullable().default(null), age: z.coerce.number().min(0).max(120).nullable().default(null),
   travelDate: z.union([z.literal(''), z.string().regex(/^\d{4}-\d{2}-\d{2}$/)]).default(''),
+  /** Optional: only this destination's visas. */ destId: z.string().max(40).default(''),
 });
 export async function eligible(contactId: string, x: z.infer<typeof startSchema>) {
   const { testEligibility } = await import('./visadb');
@@ -105,11 +109,17 @@ export async function eligible(contactId: string, x: z.infer<typeof startSchema>
   const questions = [...new Set(r.rows.flatMap((row) => (row.depends ? row.questions : [])))];
   const c = await (await db()).collection('contacts').findOne({ _id: new ObjectId(contactId) }, { projection: { type: 1 } });
   if (c?.type === 'customer') for (const row of r.rows) for (const o of row.offers) { const p = await getProduct(o.id).catch(() => null); if (p?.priceB2C != null) o.price = p.priceB2C; }
-  const dests = await Promise.all(r.rows.filter((row) => row.shown).map(async (row) => {
+  // One destination chosen: show it even when nothing is offered, with the reason.
+  const rows = x.destId ? r.rows.filter((row) => row.destId === x.destId) : r.rows.filter((row) => row.shown);
+  const dests = await Promise.all(rows.map(async (row) => {
     const d = await getDest(row.destId);
-    return { id: row.destId, name: row.dest, region: d.region, notes: d.notes, result: row.result, offers: row.offers.filter((o) => !o.unavailable), unavailable: row.offers.filter((o) => o.unavailable) };
+    const offers = row.offers.filter((o) => !o.unavailable), unavailable = row.offers.filter((o) => o.unavailable);
+    const who = `${countryName(x.passport)} passports living in ${countryName(x.residence)}`;
+    const message = row.shown ? '' : row.result === 'offered' ? (unavailable.length ? '' : `No visa is available for ${who} right now.`)
+      : row.result === 'none' ? `We don’t have a visa set up for ${who} yet. Send us a message and we’ll advise.` : `We don’t offer a visa to ${row.dest} for ${who}. Send us a message if you need help.`;
+    return { id: row.destId, name: row.dest, region: d.region, notes: d.notes, result: row.shown ? row.result : 'unavailable', message, offers: row.shown ? offers : [], unavailable };
   }));
-  return { blocked: r.blocked, questions, dests };
+  return { blocked: r.blocked, questions: x.destId ? [...new Set(rows.flatMap((row) => (row.depends ? row.questions : [])))] : questions, dests };
 }
 
 /* ---------- create, edit ---------- */
@@ -248,41 +258,103 @@ export async function checkVR(r: VisaRequest, lib?: Map<string, LibraryReq>): Pr
 }
 
 /* ---------- files ---------- */
-export async function addVRDoc(id: string, form: FormData, by: string, fromPortal: boolean) {
-  const r = toVR(await getVR(id));
-  if (!EDITABLE.includes(r.status)) throw new HttpError(409, 'Files can be added while the request is a draft, or when we asked for information.');
-  const file = form.get('file'), reqKey = String(form.get('reqKey') || ''), travellerId = String(form.get('travellerId') || '');
-  if (!(file instanceof File) || !file.size) throw new HttpError(400, 'Choose a file.');
+/** The document requirement a file is for, checked against the request's current form. */
+async function docItem(r: VisaRequest, reqKey: string, travellerId: string) {
   if (travellerId && !r.travellers.some((t) => t.id === travellerId)) throw new HttpError(400, 'Save the traveller first, then upload their documents.');
   const chk = await checkVR(r);
   const items = travellerId ? chk.forms[travellerId] ?? [] : chk.requestItems;
   const it = items.find((i) => i.key === reqKey && i.def.kind === 'document');
   if (!it) throw new HttpError(400, 'This document isn’t asked for on this request.');
   if ((it.def.scope === 'request') !== !travellerId) throw new HttpError(400, it.def.scope === 'request' ? 'This document is uploaded once for the request.' : 'Upload this document for a traveller.');
-  const ok = it.def.formats.flatMap((f) => MIME[f] ?? []);
-  if (!ok.includes(file.type)) throw new HttpError(415, `${it.label}: upload ${it.def.formats.map((f) => f.toUpperCase()).join(', ')}.`);
-  const limit = Math.min(it.def.maxMb || MAX_UPLOAD_MB, MAX_UPLOAD_MB);
-  if (file.size > limit * 1024 * 1024) throw new HttpError(413, `${it.label}: the file is over ${limit} MB.`);
-  const have = r.docs.filter((d) => d.reqKey === reqKey && d.travellerId === travellerId).length;
-  if (have >= (it.def.maxFiles || 1)) throw new HttpError(409, `${it.label}: up to ${it.def.maxFiles || 1} file${(it.def.maxFiles || 1) === 1 ? '' : 's'}. Remove one first.`);
+  return it;
+}
+function checkFile(file: File, formats: string[], maxMb: number, what: string) {
+  const ok = formats.flatMap((f) => MIME[f] ?? []);
+  if (!ok.includes(file.type)) throw new HttpError(415, `${what}: upload ${formats.map((f) => f.toUpperCase()).join(', ')}.`);
+  const limit = Math.min(maxMb || MAX_UPLOAD_MB, MAX_UPLOAD_MB);
+  if (file.size > limit * 1024 * 1024) throw new HttpError(413, `${what}: the file is over ${limit} MB.`);
+}
+/** Stores one file and adds it to the request. */
+export async function storeVRFile(id: string, file: File, x: { reqKey: string; travellerId: string; by: string; fromPortal?: boolean; kind?: string; amount?: number | null }) {
   const safe = file.name.replace(/[^\w.\-]+/g, '_').slice(-80) || 'file';
   const pathname = await putFile(`${VR}/${id}/${safe}`, file);
-  const doc: Stored = { id: randomUUID(), reqKey, travellerId, name: file.name.slice(0, 160), size: file.size, type: file.type, at: new Date().toISOString(), by, pathname, ...(fromPortal ? { fromPortal: true } : {}) };
+  const doc: Stored = {
+    id: randomUUID(), reqKey: x.reqKey, travellerId: x.travellerId, name: file.name.slice(0, 160), size: file.size, type: file.type, at: new Date().toISOString(), by: x.by, pathname,
+    ...(x.fromPortal ? { fromPortal: true } : {}), ...(x.kind ? { kind: x.kind, amount: x.amount ?? null } : {}),
+  };
   await (await db()).collection(VR).updateOne({ _id: new ObjectId(id) }, { $push: { docs: doc } } as never);
+  return doc;
+}
+export async function addVRDoc(id: string, form: FormData, by: string, fromPortal: boolean) {
+  const r = toVR(await getVR(id));
+  if (!EDITABLE.includes(r.status)) throw new HttpError(409, 'Files can be added while the request is a draft, or when we asked for information.');
+  const file = form.get('file'), reqKey = String(form.get('reqKey') || ''), travellerId = String(form.get('travellerId') || '');
+  if (!(file instanceof File) || !file.size) throw new HttpError(400, 'Choose a file.');
+  const it = await docItem(r, reqKey, travellerId);
+  checkFile(file, it.def.formats, it.def.maxMb, it.label);
+  const have = r.docs.filter((d) => d.reqKey === reqKey && d.travellerId === travellerId).length;
+  if (have >= (it.def.maxFiles || 1)) throw new HttpError(409, `${it.label}: up to ${it.def.maxFiles || 1} file${(it.def.maxFiles || 1) === 1 ? '' : 's'}. Remove one first.`);
+  await storeVRFile(id, file, { reqKey, travellerId, by, fromPortal });
   return toVR(await getVR(id));
 }
-export async function removeVRDoc(id: string, docId: string) {
+/**
+ * Files sent with a message. Linked to a requirement ("item" = travellerId|reqKey), they replace that document
+ * (the oldest first when it allows several), so the agency can answer “Needs fixing” straight from the messages.
+ * Otherwise they stay on the message as attachments. The agency can link files only when we asked for information.
+ */
+export async function messageFiles(id: string, form: FormData, by: string, fromPortal: boolean) {
+  const files = form.getAll('file').filter((f): f is File => f instanceof File && f.size > 0);
+  if (!files.length) return [];
+  if (files.length > 5) throw new HttpError(400, 'Up to 5 files per message.');
+  const raw = await getVR(id);
+  const r = toVR(raw);
+  const item = String(form.get('item') || '');
+  const out: { id: string; name: string }[] = [];
+  if (item) {
+    const [travellerId, reqKey] = item.split('|');
+    if (fromPortal ? r.status !== 'info' : ['done', 'cancelled'].includes(r.status)) throw new HttpError(409, fromPortal ? 'Files can replace a document only when our visa team asked for information.' : 'This request is closed.');
+    const it = await docItem(r, reqKey, travellerId);
+    for (const f of files) checkFile(f, it.def.formats, it.def.maxMb, it.label);
+    const max = it.def.maxFiles || 1;
+    if (files.length > max) throw new HttpError(400, `${it.label}: up to ${max} file${max === 1 ? '' : 's'}.`);
+    const have = ((raw.docs as Stored[]) ?? []).filter((d) => d.reqKey === reqKey && d.travellerId === travellerId);
+    const drop = have.slice(0, Math.max(0, have.length + files.length - max));
+    if (drop.length) {
+      await delFiles(drop.map((d) => d.pathname ?? '').filter(Boolean));
+      await (await db()).collection(VR).updateOne({ _id: raw._id }, { $pull: { docs: { id: { $in: drop.map((d) => d.id) } } } } as never);
+    }
+    for (const f of files) { const doc = await storeVRFile(id, f, { reqKey, travellerId, by, fromPortal }); out.push({ id: doc.id, name: `${doc.name} (${it.label})` }); }
+    const rk = reviewKey(travellerId, reqKey);
+    if (r.review[rk]?.state === 'fix') await (await db()).collection(VR).updateOne({ _id: raw._id }, { $set: { [`review.${rk}.replaced`]: true } });
+    return out;
+  }
+  if (r.status === 'cancelled') throw new HttpError(409, 'This request is cancelled.');
+  for (const f of files) checkFile(f, ['pdf', 'jpg', 'png'], MAX_UPLOAD_MB, f.name);
+  for (const f of files) { const doc = await storeVRFile(id, f, { reqKey: MSG_FILE, travellerId: '', by, fromPortal }); out.push({ id: doc.id, name: doc.name }); }
+  return out;
+}
+/** The stored bytes of message files, to send them with the email. */
+export async function fileAttachments(id: string, ids: string[]) {
+  const { readStored } = await import('./filestore');
+  const docs = (((await getVR(id)).docs as Stored[]) ?? []).filter((d) => ids.includes(d.id) && d.pathname);
+  const out: { filename: string; content: Buffer; contentType: string }[] = [];
+  for (const d of docs) { try { out.push({ filename: d.name, content: await readStored(d.pathname!), contentType: d.type }); } catch { /* skip a missing file */ } }
+  return out;
+}
+export async function removeVRDoc(id: string, docId: string, portal = false) {
   const raw = await getVR(id);
   const doc = ((raw.docs as Stored[]) ?? []).find((d) => d.id === docId);
-  if (!doc) throw new HttpError(404, 'File not found.');
+  if (!doc || (portal && doc.reqKey === RECEIPT)) throw new HttpError(404, 'File not found.');
+  if (doc.reqKey === MSG_FILE) throw new HttpError(409, 'Files sent with a message stay with it.');
+  if (doc.reqKey === RECEIPT) throw new HttpError(409, 'Remove receipts from the application section.');
   if (doc.reqKey === VISA_FILE ? !['process', 'done'].includes(raw.status) : !EDITABLE.includes(raw.status)) throw new HttpError(409, 'This file can’t be removed at this stage.');
   if (doc.pathname) await delFiles([doc.pathname]);
   await (await db()).collection(VR).updateOne({ _id: raw._id }, { $pull: { docs: { id: docId } } } as never);
   return toVR(await getVR(id));
 }
-export async function openVRDoc(id: string, docId: string, download: boolean) {
+export async function openVRDoc(id: string, docId: string, download: boolean, portal = false) {
   const doc = (((await getVR(id)).docs as Stored[]) ?? []).find((d) => d.id === docId);
-  if (!doc?.pathname) throw new HttpError(404, 'File not found.');
+  if (!doc?.pathname || (portal && doc.reqKey === RECEIPT)) throw new HttpError(404, 'File not found.');
   return fileResponse(doc.pathname, doc.name, doc.type, download);
 }
 
@@ -346,6 +418,17 @@ export async function cancelVR(id: string, by: string, side: 'customer' | 'staff
 export const statusLabel = (s: string) => VR_STATES.find(([k]) => k === s)?.[1] ?? s;
 
 /* ---------- emails ---------- */
+/** Who an email is about, for the subject: “Rami Haddad +1”. */
+export const whoFor = (r: VisaRequest) => r.travellers.length ? `${travellerName(r.travellers[0])}${r.travellers.length > 1 ? ` +${r.travellers.length - 1}` : ''}` : '';
+/** The summary box at the top of every visa email: travellers (passport ending only), visa, dates, who prepared it. */
+export function vrDetails(r: VisaRequest): [string, string][] {
+  const rows: [string, string][] = [['Request', r.ref]];
+  if (r.travellers.length) rows.push([r.travellers.length === 1 ? 'Traveller' : 'Travellers', r.travellers.map((t) => `${travellerName(t)}${t.passportNumber ? ` · passport …${t.passportNumber.slice(-4)}` : ''}`).join('\n')]);
+  rows.push(['Visa', `${r.destName}, ${r.productName}`]);
+  if (r.travelDate) rows.push(['Travel date', `${fmtD(r.travelDate)}${r.returnDate ? ` to ${fmtD(r.returnDate)}` : ''}`]);
+  if (r.contactType !== 'customer' && r.createdBy) rows.push(['Prepared by', r.source === 'staff' ? `${r.createdBy} (our team)` : r.createdBy]);
+  return rows;
+}
 type VREvent = 'submitted' | 'needs-approval' | 'approved' | 'not-approved' | 'staff-message' | 'customer-message' | 'cancelled' | 'accepted' | 'info-needed' | 'resubmitted' | 'lodged' | 'outcome';
 export function notifyVR(id: string, ev: VREvent) {
   try {
@@ -356,20 +439,26 @@ export function notifyVR(id: string, ev: VREvent) {
         const r = toVR(await getVR(id));
         const base = await appUrl();
         const title = `${r.ref}: ${r.productName}`;
+        const details = vrDetails(r);
+        const subj = (s: string) => (whoFor(r) ? `${s} · ${whoFor(r)}` : s);
+        // Files sent with the latest message go with its email.
+        const lastMsg = r.messages.filter((m) => m.side !== 'system').at(-1);
+        let cache: { filename: string; content: Buffer; contentType: string }[] | null = null;
+        const files = async () => ((ev === 'staff-message' || ev === 'customer-message' || ev === 'info-needed') && lastMsg?.files?.length ? (cache ??= await fileAttachments(id, lastMsg.files.map((f) => f.id))) : undefined);
         const portalTo = async (pick: (u: WithId<Document>, p: Perms) => boolean, subject: string, paragraphs: string[]) => {
           const { getRoles } = await import('./portal');
           const roles = await getRoles();
           const users = await (await db()).collection('portalUsers').find({ contactId: r.contactId, active: { $ne: false }, passwordHash: { $type: 'string' } }).toArray();
           const to = users.filter((u) => { const role = roles.find((x) => x.id === u.roleId && x.side === 'customer'); return role && pick(u, role.perms); }).map((u) => String(u.email));
           if (!to.length) return;
-          const m = await layout({ heading: subject, paragraphs, button: { text: 'Open the visa request', url: `${base}/portal/visas/${id}` }, footer: 'You get this email because you use our customer portal.' });
-          await sendMail({ to, subject, ...m, kind: `visa-${ev}`, ref: { model: 'visarequest', id } });
+          const m = await layout({ heading: subject, details, paragraphs, button: { text: 'Open the visa request', url: `${base}/portal/visas/${id}` }, footer: 'You get this email because you use our customer portal.' });
+          await sendMail({ to, subject: subj(subject), ...m, kind: `visa-${ev}`, ref: { model: 'visarequest', id }, attachments: await files() });
         };
         const staffTo = async (subject: string, paragraphs: string[]) => {
           const to = (await getMailSettings()).notifyTo.split(/[,;\s]+/).filter((x) => x.includes('@'));
           if (!to.length) return;
-          const m = await layout({ heading: subject, paragraphs, button: { text: 'Open in the ERP', url: `${base}/visas/requests/${id}` } });
-          await sendMail({ to, subject, ...m, kind: `visa-${ev}`, ref: { model: 'visarequest', id } });
+          const m = await layout({ heading: subject, details: [...details.slice(0, 1), ['Client', r.contactName], ...details.slice(1)], paragraphs, button: { text: 'Open in the ERP', url: `${base}/visas/requests/${id}` } });
+          await sendMail({ to, subject: subj(subject), ...m, kind: `visa-${ev}`, ref: { model: 'visarequest', id }, attachments: await files() });
         };
         const creator = (u: WithId<Document>) => String(u._id) === r.createdById;
         // Individual customers have no portal: the emails that matter go to the address on their contact.
@@ -377,8 +466,8 @@ export function notifyVR(id: string, ev: VREvent) {
           if (r.contactType !== 'customer') return;
           const c = await (await db()).collection('contacts').findOne({ _id: new ObjectId(r.contactId) }, { projection: { email: 1 } });
           if (!c?.email) return;
-          const m = await layout({ heading: subject, paragraphs });
-          await sendMail({ to: String(c.email), subject, ...m, kind: `visa-${ev}`, ref: { model: 'visarequest', id } });
+          const m = await layout({ heading: subject, details, paragraphs });
+          await sendMail({ to: String(c.email), subject: subj(subject), ...m, kind: `visa-${ev}`, ref: { model: 'visarequest', id }, attachments: await files() });
         };
         const followers = (u: WithId<Document>, p: Perms) => creator(u) || visaPerms(p).approve === 'yes';
         const last = r.messages.filter((m) => m.side !== 'system').at(-1)?.text ?? '';
@@ -403,7 +492,7 @@ export function notifyVR(id: string, ev: VREvent) {
           case 'outcome': {
             const lines = r.travellers.filter((t) => r.outcomes[t.id]).map((t) => `${travellerName(t)}: ${r.outcomes[t.id].result === 'approved' ? `approved${r.outcomes[t.id].validTo ? `, valid until ${fmtD(r.outcomes[t.id].validTo)}` : ''}` : `refused (${r.outcomes[t.id].reason})`}`);
             await b2c(`Your visa request ${r.ref}: update`, [...lines, 'We’ll send you the visa documents.']);
-            return portalTo((u, p) => followers(u, p) || p.scope === 'account', `Visa request ${r.ref}: decision`, [...lines, 'Approved visas can be downloaded from the request in the portal.']);
+            return portalTo((u, p) => followers(u, p) || p.scope === 'account', r.status === 'done' ? `Visa request ${r.ref} completed` : `Visa request ${r.ref}: decision`, [...lines, 'Approved visas can be downloaded from the request in the portal.']);
           }
         }
       } catch (e) { console.error('Visa notification failed', e); }

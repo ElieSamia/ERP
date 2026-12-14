@@ -6,7 +6,7 @@ import { requirePortal } from './portal';
 import { visaPerms } from './constants';
 import { getProduct, listLibrary } from './visadb';
 import {
-  VR, addVRDoc, addVRMessage, approvalSchema, canEditVR, canSeeVR, cancelVR, checkVR, createSchema, createVR, decideVR, editSchema, editVR, eligible,
+  VR, addVRDoc, addVRMessage, fileAttachments, messageFiles, vrDetails, whoFor, approvalSchema, canEditVR, canSeeVR, cancelVR, checkVR, createSchema, createVR, decideVR, editSchema, editVR, eligible,
   forPortal, getApproval, getVR, leadNote, notifyVR, openVRDoc, portalVisaList, removeVRDoc, setApproval, startSchema, submitSchema, submitVR, toVR, type PortalWho,
 } from './visareq';
 import type { VisaRequest } from './visa';
@@ -50,7 +50,7 @@ function toLabel(r: VisaRequest, reach: Reach, o: SendOpts) {
  * by WhatsApp, or both. WhatsApp goes from the ERP when connected and the person wrote in the last 24 hours;
  * otherwise each recipient gets a link that opens WhatsApp with the message written.
  */
-async function deliver(id: string, text: string, o: SendOpts, by: string, ev: 'staff-message' | 'info-needed') {
+async function deliver(id: string, text: string, o: SendOpts, by: string, ev: 'staff-message' | 'info-needed', fileIds: string[] = []) {
   const r = toVR(await getVR(id));
   const reach = await reachOf(r, (await checkVR(r)).forms);
   const wa: WaLink[] = [];
@@ -62,10 +62,11 @@ async function deliver(id: string, text: string, o: SendOpts, by: string, ev: 's
     wa.push({ name, url: `https://wa.me/${phone}?text=${encodeURIComponent(text)}`, sent: false });
   };
   const { appUrl, layout, mailReady, sendMail } = await import('./mail');
+  let atts: Awaited<ReturnType<typeof fileAttachments>> | null = null;
   const mail = async (to: string, name: string) => {
     if (!to || !(await mailReady())) return;
-    const m = await layout({ heading: `About your visa request ${r.ref}`, paragraphs: [`Hello ${name.split(' ')[0]},`, ...text.split('\n')] });
-    await sendMail({ to, subject: `${r.productName}: ${r.ref}`, ...m, kind: `visa-${ev}`, ref: { model: 'visarequest', id } });
+    const m = await layout({ heading: `About your visa request ${r.ref}`, details: vrDetails(r), paragraphs: [`Hello ${name.split(' ')[0]},`, ...text.split('\n')] });
+    await sendMail({ to, subject: `${r.ref} · ${whoFor(r)}: ${r.productName}`, ...m, kind: `visa-${ev}`, ref: { model: 'visarequest', id }, attachments: fileIds.length ? (atts ??= await fileAttachments(id, fileIds)) : undefined });
   };
   if (o.to === 'client') {
     if (o.email) {
@@ -163,12 +164,19 @@ export async function staffPOST(req: Request, path: string[]) {
       const { readForm } = await import('./attachments');
       return detail(await addVRDoc(id, await readForm(req), user.name, false));
     }
+    if (a === 'requests' && id && b === 'receipt') {
+      const { readForm } = await import('./attachments');
+      const { addReceipt } = await import('./visadesk');
+      return detail(await addReceipt(id, await readForm(req), user.name));
+    }
     if (a === 'requests' && id && b === 'visa-file') {
       const { readForm } = await import('./attachments');
       const { addVisaFile } = await import('./visadesk');
       return detail(await addVisaFile(id, await readForm(req), user.name));
     }
-    const body = await req.json().catch(() => ({}));
+    let form: FormData | null = null;
+    if (b === 'message' && (req.headers.get('content-type') ?? '').includes('multipart/form-data')) { const { readForm } = await import('./attachments'); form = await readForm(req); }
+    const body = form ? { text: String(form.get('text') ?? '').trim() || (form.getAll('file').some((f) => f instanceof File && f.size) ? 'Files attached.' : ''), send: JSON.parse(String(form.get('send') || '{}')) } : await req.json().catch(() => ({}));
     if (a === 'requests' && id && b && DESK.includes(b)) {
       const k = await import('./visadesk');
       if (b === 'accept') return detail(await k.acceptVR(id, user, k.acceptSchema.parse(body)));
@@ -201,8 +209,10 @@ export async function staffPOST(req: Request, path: string[]) {
       const { text } = msgSchema.parse(body);
       const o = sendSchema.parse(body.send ?? {});
       if (!o.email && !o.whatsapp) throw new HttpError(400, 'Choose email, WhatsApp or both.');
-      const sent = await deliver(id, text, o, user.name, 'staff-message');
-      await addVRMessage(id, 'staff', user.name, text, sent.label);
+      await getVR(id);
+      const files = form ? await messageFiles(id, form, user.name, false) : [];
+      const sent = await deliver(id, text, o, user.name, 'staff-message', files.map((f) => f.id));
+      await addVRMessage(id, 'staff', user.name, text, sent.label, files);
       leadNote(id, user.name, `message to ${sent.label}: ${text.slice(0, 300)}`);
       return { ...(await detail(toVR(await getVR(id)))), wa: sent.wa };
     }
@@ -221,9 +231,10 @@ export async function staffPATCH(req: Request, path: string[]) {
 }
 export async function staffDELETE(_req: Request, path: string[]) {
   return handle(async () => {
-    await requireUser();
+    const user = await requireUser();
     const [a, id, docId] = path;
     if (a === 'files' && id && docId) return detail(await removeVRDoc(id, docId));
+    if (a === 'receipts' && id && docId) { const { removeReceipt } = await import('./visadesk'); return detail(await removeReceipt(id, docId, user.name)); }
     throw new HttpError(404, 'Not found.');
   });
 }
@@ -244,7 +255,7 @@ async function mine(w: PortalWho, id: string, edit = false) {
 export async function portalGET(req: Request, path: string[]) {
   const [a, id, docId] = path;
   if (a === 'files' && id && docId) {
-    try { const w = await who(); await mine(w, id); return await openVRDoc(id, docId, new URL(req.url).searchParams.get('dl') === '1'); }
+    try { const w = await who(); await mine(w, id); return await openVRDoc(id, docId, new URL(req.url).searchParams.get('dl') === '1', true); }
     catch (e) { return handle(async () => { throw e; }); }
   }
   return handle(async () => {
@@ -264,6 +275,19 @@ export async function portalPOST(req: Request, path: string[]) {
       await mine(w, id, true);
       const { readForm } = await import('./attachments');
       return pdetail(await addVRDoc(id, await readForm(req), w.name, true));
+    }
+    if (a === 'requests' && id && b === 'message' && (req.headers.get('content-type') ?? '').includes('multipart/form-data')) {
+      const r = await mine(w, id);
+      if (r.status === 'info' && String((await req.clone().formData()).get('item') || '')) await mine(w, id, true);
+      const { readForm } = await import('./attachments');
+      const form = await readForm(req);
+      const text = String(form.get('text') ?? '').trim();
+      const files = await messageFiles(id, form, w.name, true);
+      if (!text && !files.length) throw new HttpError(400, 'Write a message or attach a file.');
+      await addVRMessage(id, 'customer', w.name, text || 'Files attached.', '', files);
+      notifyVR(id, 'customer-message');
+      leadNote(id, `${w.name}, ${w.contactName}`, `message from the agency${files.length ? ` with ${files.length} file(s)` : ''}: ${(text || '').slice(0, 300)}`);
+      return pdetail(toVR(await getVR(id)));
     }
     const body = await req.json().catch(() => ({}));
     if (a === 'eligible') { if (!create) throw new HttpError(403, 'Your access doesn’t include sending visa requests.'); return eligible(w.contactId, startSchema.parse(body)); }
@@ -308,7 +332,7 @@ export async function portalDELETE(_req: Request, path: string[]) {
   return handle(async () => {
     const w = await who();
     const [a, id, docId] = path;
-    if (a === 'files' && id && docId) { await mine(w, id, true); return pdetail(await removeVRDoc(id, docId)); }
+    if (a === 'files' && id && docId) { await mine(w, id, true); return pdetail(await removeVRDoc(id, docId, true)); }
     throw new HttpError(404, 'Not found.');
   });
 }
