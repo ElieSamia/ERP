@@ -676,3 +676,7 @@ ul.steps li.done .chk{text-decoration:line-through;color:var(--muted)}ul.steps l
 .vsend{border:1px solid var(--line,#e4e4e7);border-radius:8px;padding:8px 10px;margin:6px 0;display:grid;gap:4px;font-size:13.5px}
 .vsend-row{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center}
 .msg .to{font-size:12px;color:var(--muted,#71717a);margin-left:6px}
+.msgfiles{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:4px;font-size:13px}
+.msgattach{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;margin:6px 0}
+.chipfile{display:inline-flex;gap:4px;align-items:center;font-size:12.5px;background:var(--soft,#eef2f1);border-radius:12px;padding:2px 4px 2px 10px}
+.chipfile button{border:0;background:none;cursor:pointer;font-size:14px;line-height:1;padding:0 4px}
