@@ -7,7 +7,7 @@ import { logActivity } from '@/lib/activity';
 
 const iso = z.union([z.literal(''), z.string().regex(/^\d{4}-\d{2}-\d{2}$/)]).default('');
 const schema = z.object({
-  type: z.enum(['flight', 'hotel', 'transfer', 'visa', 'package', 'insurance', 'other']),
+  type: z.enum(['flight', 'hotel', 'transfer', 'visa', 'package', 'insurance', 'other']).refine((t) => t !== 'visa', 'Visas have their own page: use Visa requests.'),
   title: z.string().trim().min(1, 'Say briefly what you need, for example “Hotel in Paris for 2”.').max(200),
   destination: z.string().trim().min(1, 'Add the destination.').max(120),
   dateFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Add the travel or service date.'),
