@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { crmIn, reportPeriod, reportTables, salesIn, withoutCosts, type Table } from '@/lib/reports';
+import { crmIn, reportPeriod, reportTables, salesIn, visaTables, withoutCosts, type Table } from '@/lib/reports';
 import { getSession } from '@/lib/auth';
 import { accessFor } from '@/lib/roles';
 import { money, r2, todayISO } from '@/lib/constants';
@@ -7,8 +7,8 @@ import { Tabs } from '@/components/ListChrome';
 import { PrintButton } from '@/components/PrintBar';
 
 type SP = Promise<{ tab?: string; p?: string }>;
-const TABS: [string, string][] = [['overview', 'Overview'], ['sales', 'Sales'], ['customers', 'Customers'], ['destinations', 'Destinations'], ['suppliers', 'Suppliers and products'], ['crm', 'Pipeline']];
-const SHOW: Record<string, string[]> = { overview: [], sales: ['monthly', 'channel', 'service', 'staff'], customers: ['customers'], destinations: ['destinations'], suppliers: ['suppliers', 'products'], crm: ['pipeline', 'requests'] };
+const TABS: [string, string][] = [['overview', 'Overview'], ['sales', 'Sales'], ['customers', 'Customers'], ['destinations', 'Destinations'], ['suppliers', 'Suppliers and products'], ['crm', 'Pipeline'], ['visas', 'Visas']];
+const SHOW: Record<string, string[]> = { overview: [], sales: ['monthly', 'channel', 'service', 'staff'], customers: ['customers'], destinations: ['destinations'], suppliers: ['suppliers', 'products'], crm: ['pipeline', 'requests'], visas: ['visaMonthly', 'visaClients', 'visaDestinations', 'visaProducts', 'visaVia'] };
 
 function fmt(v: string | number, kind?: string) {
   if (kind === 'money') return money(Number(v));
@@ -63,7 +63,7 @@ export default async function ReportsPage({ searchParams }: { searchParams: SP }
   const p = sp.p || '12m';
   const per = reportPeriod(p, today);
   const [sales, crm] = await Promise.all([salesIn(per.from, per.to), crmIn(per.from, per.to)]);
-  const full = await reportTables(sales, per.months, crm);
+  const full = { ...(await reportTables(sales, per.months, crm)), ...(tab === 'visas' ? await visaTables(per.from, per.to, per.months) : {}) };
   // Without costs and margins, every table loses its cost and margin columns, and the margin figures disappear.
   const me = await getSession();
   const costs = me ? (await accessFor(me.sub, me.role)).costs : false;
@@ -98,7 +98,7 @@ export default async function ReportsPage({ searchParams }: { searchParams: SP }
           </form>
         </div>
       </div>
-      <p className="muted" style={{ margin: '0 0 12px' }}><b>{per.label}</b>: confirmed bookings by booking date, prices before VAT.</p>
+      <p className="muted" style={{ margin: '0 0 12px' }}><b>{per.label}</b>: {tab === 'visas' ? 'visa requests by the date they reached us, prices before VAT.' : 'confirmed bookings by booking date, prices before VAT.'}</p>
       {tab === 'overview' && (
         <>
           <div className="kpis">
