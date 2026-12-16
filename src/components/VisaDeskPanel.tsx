@@ -51,6 +51,7 @@ export function VisaDeskPanel({ r, users, act, upload, busy, canEdit, fileUrl, r
           <span className="muted">Accepted {fmtDateTime(r.acceptedAt)}</span>
           {r.bookingId && <Link className="btn" href={`/bookings/${r.bookingId}`}>Booking {r.bookingRef}</Link>}
           {r.invoiceId && <Link className="btn" href={`/invoicing/${r.invoiceId}`}>Invoice</Link>}
+          {r.purchaseId && <Link className="btn" href={`/purchasing/${r.purchaseId}`}>Purchase order {r.purchaseRef}</Link>}
         </div>
       </section>}
 
@@ -102,7 +103,7 @@ export function VisaDeskPanel({ r, users, act, upload, busy, canEdit, fileUrl, r
           <label className="fld"><span>Amount (optional)</span><input type="number" min={0} step="0.01" value={rc.amount} onChange={(e) => setRc({ ...rc, amount: e.target.value })} /></label>
           <label className="fld wide"><span>Upload (PDF, JPG or PNG, up to 4 MB)</span><input type="file" accept=".pdf,.jpg,.jpeg,.png" disabled={!!busy} onChange={async (e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) { await receipts.add(f, rc.kind, rc.amount); setRc({ ...rc, amount: '' }); } }} /></label>
         </div>}
-        {via === 'provider' && <p className="hint">Saving puts the provider and their fee on the booking’s visa lines as the supplier and cost; the selling price stays the same.</p>}
+        {via === 'provider' && <p className="hint">Saving puts the provider and their fee on the booking’s visa lines as the supplier and cost; the selling price stays the same. When sent, a purchase order for the provider’s fees is created (and follows changes while it’s still a draft).</p>}
         {canEdit && r.status !== 'done' && <div className="dlg-actions">
           <button className="btn" disabled={!!busy || !embDirty} onClick={() => act('embassy', emb, 'Saved.')}>Save</button>
           {r.status === 'review' && <button className="btn primary" disabled={!!busy || (via === 'provider' && !emb.providerId)} onClick={() => act('embassy', { ...emb, lodge: true }, 'Marked as applied: the client is told.')}>{via === 'online' ? 'Application submitted online' : via === 'provider' ? 'Sent to the provider' : 'Application submitted to the embassy'}</button>}
