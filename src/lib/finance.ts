@@ -146,18 +146,18 @@ export async function getPurchase(id: string) {
 export async function newPurchaseRef() { return `PO-${pad(await nextNumber('purchase'))}`; }
 
 /** One draft purchase order per supplier, for booking services that have a supplier and a cost and no order yet. */
-export async function purchasesFromBooking(bookingId: string, by: string) {
+export async function purchasesFromBooking(bookingId: string, by: string, onlyLineIds?: string[], extra: { notes?: string; billRef?: string } = {}) {
   const d = await db();
   const b = await d.collection('bookings').findOne({ _id: oid(bookingId) });
   if (!b) throw new HttpError(404, 'Booking not found.');
   const all = (b.lines as { id: string; type: keyof Finance['vat']; desc: string; supplierId: string; cost: number; poId?: string }[]) || [];
   const groups = new Map<string, typeof all>();
-  for (const l of all) if (!l.poId && l.supplierId && Number(l.cost) > 0) groups.set(l.supplierId, [...(groups.get(l.supplierId) || []), l]);
+  for (const l of all) if (!l.poId && l.supplierId && Number(l.cost) > 0 && (!onlyLineIds || onlyLineIds.includes(l.id))) groups.set(l.supplierId, [...(groups.get(l.supplierId) || []), l]);
   const made: string[] = [];
   for (const [supplierId, ls] of groups) {
     const ref = await newPurchaseRef();
     const r = await d.collection('purchases').insertOne({
-      ref, supplierId, bookingId, orderDate: todayISO(), billRef: '', billDate: '', status: 'draft', notes: '',
+      ref, supplierId, bookingId, orderDate: todayISO(), billRef: extra.billRef ?? '', billDate: '', status: 'draft', notes: extra.notes ?? '',
       lines: ls.map((l) => ({ id: randomUUID(), type: l.type, desc: `${b.ref}: ${l.desc}`, amount: Number(l.cost) || 0, vat: 0 })),
       payments: [], createdAt: new Date(), createdBy: by,
     });

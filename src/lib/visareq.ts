@@ -33,7 +33,7 @@ export function toVR(r: WithId<Document>): VisaRequest {
     assignedId: String(r.assignedId ?? ''), assignedName: String(r.assignedName ?? ''), acceptedAt: iso(r.acceptedAt ?? ''), review: r.review ?? {},
     embassy: { ...EMPTY_EMBASSY, ...(r.embassy ?? {}) }, outcomes: r.outcomes ?? {}, steps: (r.steps as VStep[]) ?? [],
     notes: ((r.notes as { at: unknown; by: string; side: 'staff'; text: string }[]) ?? []).map((m) => ({ ...m, at: iso(m.at) })),
-    bookingId: String(r.bookingId ?? ''), bookingRef: String(r.bookingRef ?? ''), invoiceId: String(r.invoiceId ?? ''), closedAt: iso(r.closedAt ?? ''), purgedAt: iso(r.purgedAt ?? ''),
+    bookingId: String(r.bookingId ?? ''), bookingRef: String(r.bookingRef ?? ''), invoiceId: String(r.invoiceId ?? ''), purchaseId: String(r.purchaseId ?? ''), purchaseRef: String(r.purchaseRef ?? ''), closedAt: iso(r.closedAt ?? ''), purgedAt: iso(r.purgedAt ?? ''),
   };
 }
 export async function getVR(id: string) {
@@ -52,7 +52,7 @@ export async function addVRMessage(id: string, side: 'customer' | 'staff' | 'sys
 
 /** What the agency sees: no internal steps, notes, booking or invoice links. */
 export const forPortal = (r: VisaRequest): VisaRequest => ({
-  ...r, steps: [], notes: [], bookingId: '', bookingRef: '', invoiceId: '', assignedId: '', docs: r.docs.filter((d) => d.reqKey !== RECEIPT),
+  ...r, steps: [], notes: [], bookingId: '', bookingRef: '', invoiceId: '', purchaseId: '', purchaseRef: '', assignedId: '', docs: r.docs.filter((d) => d.reqKey !== RECEIPT),
   embassy: { ...r.embassy, providerId: '', providerName: '', providerFee: null, providerInvoice: '', payRef: '' },
 });
 

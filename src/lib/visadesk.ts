@@ -185,6 +185,39 @@ const VIA_WORD: Record<string, [string, string]> = {
   embassy: ['Applied at the embassy', 'We’ve submitted your application to the embassy'],
   provider: ['Sent to the provider', 'Your application has been submitted for processing'],
 };
+/**
+ * Through a provider, once sent: the purchase order (request for quotation) for the provider's fees, from the
+ * booking's visa lines. A draft order follows later changes of provider or fee; a confirmed or billed one is left
+ * alone, with a note for accounts.
+ */
+async function providerPO(r: VisaRequest, bookingId: string, e: { providerId: string; providerInvoice: string; appRef: string }, providerName: string, by: string) {
+  const d = await db();
+  const b = await d.collection('bookings').findOne({ _id: new ObjectId(bookingId) });
+  if (!b) return;
+  const visa = ((b.lines as { id: string; type: string; desc: string; cost: number; poId?: string }[]) ?? []).filter((l) => l.type === 'visa');
+  const poId = visa.find((l) => l.poId)?.poId;
+  const notes = `Visa request ${r.ref}${e.appRef ? `, provider reference ${e.appRef}` : ''}.`;
+  if (poId && ObjectId.isValid(poId)) {
+    const po = await d.collection('purchases').findOne({ _id: new ObjectId(poId) });
+    if (po?.status === 'draft') {
+      await d.collection('purchases').updateOne({ _id: po._id }, { $set: {
+        supplierId: e.providerId, notes, billRef: e.providerInvoice || String(po.billRef ?? ''),
+        lines: visa.map((l) => ({ id: randomUUID(), type: 'visa', desc: `${b.ref}: ${l.desc}`, amount: Number(l.cost) || 0, vat: 0 })),
+      } });
+      await d.collection(VR).updateOne({ _id: new ObjectId(r.id) }, { $set: { purchaseId: poId, purchaseRef: String(po.ref) } });
+      await logActivity('purchase', poId, by, `Updated from visa request ${r.ref}: ${providerName}.`);
+    } else if (po && po.status !== 'cancelled') {
+      await noteVR(r.id, `Purchase order ${po.ref} is already ${po.status}: update it by hand if the provider or fee changed.`, 'System');
+    }
+    return;
+  }
+  const { purchasesFromBooking } = await import('./finance');
+  const made = await purchasesFromBooking(bookingId, by, visa.map((l) => l.id), { notes, billRef: e.providerInvoice });
+  if (!made.length) return;
+  const po = await d.collection('purchases').findOne({ ref: made[0] });
+  await d.collection(VR).updateOne({ _id: new ObjectId(r.id) }, { $set: { purchaseId: String(po?._id ?? ''), purchaseRef: made[0] } });
+  await logActivity('visarequest', r.id, by, `Purchase order ${made[0]} created for ${providerName}.`);
+}
 export async function embassyVR(id: string, x: z.infer<typeof embassySchema>, by: string) {
   const d = await db();
   const r = toVR(await getVR(id));
@@ -222,6 +255,7 @@ export async function embassyVR(id: string, x: z.infer<typeof embassySchema>, by
         return { ...l, supplierId: embassy.providerId, cost, markup: Math.round((sell - cost) * 100) / 100, markupType: 'amount' };
       });
       await d.collection('bookings').updateOne({ _id: b._id }, { $set: { lines } });
+      if (lodge || r.status === 'process') await providerPO(r, String(b._id), embassy, providerName, by);
     }
   }
   const [staffWord, clientWord] = VIA_WORD[via];

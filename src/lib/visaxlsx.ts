@@ -5,7 +5,7 @@ import { HttpError } from './api';
 import { countryName, isCountry, regionOf } from './countries';
 import { C, ensureVisaSeed, listDests, listGroups, listLibrary, listProducts, listRules } from './visadb';
 import { reqDefSchema, ruleSchema, productSchema, destSchema, groupSchema } from './visaschemas';
-import { EMPTY_REQ, PURPOSES, REQ_KINDS, RESULTS, RULE_CONDS, VISA_TYPES, uid, type Group, type ProductReq } from './visa';
+import { APPLY_VIA, EMPTY_REQ, PURPOSES, REQ_KINDS, RESULTS, RULE_CONDS, VISA_TYPES, uid, type Group, type ProductReq } from './visa';
 
 /**
  * The whole visa catalogue as one Excel workbook, and back: Groups, Library, Destinations, Products, Rules.
@@ -18,6 +18,11 @@ const keyOf = (l: readonly (readonly [string, string])[], v: string) => {
   const s = v.trim().toLowerCase();
   return l.find(([k, n]) => k.toLowerCase() === s || n.toLowerCase() === s)?.[0];
 };
+const VIA_LIST: [string, string][] = [['auto', 'By visa type'], ...APPLY_VIA];
+/** Suppliers (and agencies that also supply), by name, for the products' Supplier column. */
+async function supplierList() {
+  return (await (await db()).collection('contacts').find({ $or: [{ type: 'supplier' }, { alsoSupplier: true }] }, { projection: { name: 1 } }).toArray()).map((c) => ({ id: String(c._id), name: String(c.name ?? '') }));
+}
 const yes = (v: string) => /^(y|yes|true|1|on)$/i.test(v.trim());
 
 function setText(s: { mode: string; countries: string[]; groups: string[] }, groups: Group[], allWord: string) {
@@ -45,7 +50,8 @@ function parseSet(v: string, groups: Group[], allWords: string[]) {
 }
 
 export async function exportCatalogue(): Promise<Buffer> {
-  const [groups, lib, dests, products, rules] = await Promise.all([listGroups(), listLibrary(), listDests(), listProducts(), listRules()]);
+  const [groups, lib, dests, products, rules, sups] = await Promise.all([listGroups(), listLibrary(), listDests(), listProducts(), listRules(), supplierList()]);
+  const supName = new Map(sups.map((x) => [x.id, x.name]));
   const ExcelJS = (await import('exceljs')).default;
   const wb = new ExcelJS.Workbook();
   wb.creator = 'Travel ERP';
@@ -63,10 +69,10 @@ export async function exportCatalogue(): Promise<Buffer> {
   sheet('Destinations', [['Country code', 12], ['Country', 24], ['Region', 14], ['Active', 8], ['No rule', 10], ['Notes', 60]])
     .addRows(dests.map((x) => [x.country, x.name, x.region, x.active ? 'yes' : 'no', x.noRule, x.notes]));
   sheet('Products', [['Destination', 11], ['Name', 34], ['Type', 16], ['Purposes', 24], ['Entries', 14], ['Validity days', 12], ['Stay days', 10], ['Processing min', 13],
-    ['Processing max', 13], ['Express hours', 12], ['Express fee', 11], ['Price', 10], ['Child price', 10], ['Price for individuals', 12], ['Child price for individuals', 14], ['Cost', 10], ['Passport months', 13], ['Blank pages', 11],
+    ['Processing max', 13], ['Express hours', 12], ['Express fee', 11], ['Price', 10], ['Child price', 10], ['Price for individuals', 12], ['Child price for individuals', 14], ['Cost', 10], ['Supplier', 22], ['How we apply', 20], ['Apply at name', 22], ['Apply at link', 34], ['Passport months', 13], ['Blank pages', 11],
     ['Appointment', 11], ['Min days before travel', 18], ['Active', 8], ['Requirements (* = required)', 70], ['Instructions', 60]])
     .addRows(products.map((p) => [destCode.get(p.destId) ?? '', p.name, label(VISA_TYPES, p.type), p.purposes.map((x) => label(PURPOSES, x)).join(', '), p.entries, p.validityDays, p.stayDays,
-      p.procMin, p.procMax, p.expressOn ? p.expressHours : '', p.expressOn ? p.expressFee : '', p.price, p.childPrice ?? '', p.priceB2C ?? '', p.childPriceB2C ?? '', p.cost, p.passportMonths, p.blankPages,
+      p.procMin, p.procMax, p.expressOn ? p.expressHours : '', p.expressOn ? p.expressFee : '', p.price, p.childPrice ?? '', p.priceB2C ?? '', p.childPriceB2C ?? '', p.cost, supName.get(p.supplierId) ?? '', label(VIA_LIST, p.applyVia ?? 'auto'), p.applyName ?? '', p.applyUrl ?? '', p.passportMonths, p.blankPages,
       p.appointment ? 'yes' : 'no', p.minLeadDays, p.active ? 'yes' : 'no',
       p.reqs.map((r) => `${r.reqId ? libName.get(r.reqId) ?? '' : r.own?.name ?? ''}${r.required ? '*' : ''}`).filter((x) => x && x !== '*').join('; '), p.instructions]));
   const prodName = new Map(products.map((p) => [p.id, p.name]));
@@ -147,6 +153,7 @@ export async function importCatalogue(buf: Buffer, by: string): Promise<ImportSu
   const dests = await listDests();
   const destBy = (code: string) => dests.find((x) => x.country === code.trim().toUpperCase());
   const lib = await listLibrary();
+  const sups = await supplierList();
   // Products
   for (const r of rowsOf(wb.getWorksheet('Products'))) {
     try {
@@ -176,12 +183,22 @@ export async function importCatalogue(buf: Buffer, by: string): Promise<ImportSu
         }
       }
       const num = (h: string, dflt = 0) => (r.get(h) === '' ? dflt : Number(r.get(h)));
+      // How we apply and the supplier: a blank cell keeps what the product has (older workbooks have no such columns).
+      let supplierId = String(ex?.supplierId ?? '');
+      if (r.get('supplier')) {
+        const s = sups.find((x) => x.name.toLowerCase() === r.get('supplier').toLowerCase());
+        if (!s) throw new Error(`Supplier “${r.get('supplier')}” not found: add it under Contacts first.`);
+        supplierId = s.id;
+      }
+      const applyVia = r.get('how we apply') ? keyOf(VIA_LIST, r.get('how we apply')) : String(ex?.applyVia ?? 'auto');
+      if (!applyVia) throw new Error(`How we apply: use ${VIA_LIST.map(([, l]) => `“${l}”`).join(', ')}.`);
       const p = productSchema.parse({
         ...(ex ?? {}), destId: dst.id, name, type,
         purposes: r.get('purposes').split(/[,;]/).map((x) => keyOf(PURPOSES, x)).filter(Boolean),
         entries: (r.get('entries') || 'single').toLowerCase(), validityDays: num('validity'), stayDays: num('stay'), procMin: num('processing min'), procMax: num('processing max'),
         expressOn: r.get('express hours') !== '', expressHours: num('express hours'), expressFee: num('express fee'), price: num('price'),
         childPrice: r.get('child price') === '' ? null : Number(r.get('child price')),
+        supplierId, applyVia, applyName: r.get('apply at name') || String(ex?.applyName ?? ''), applyUrl: r.get('apply at link') || String(ex?.applyUrl ?? ''),
         priceB2C: r.get('price for individuals') === '' ? null : Number(r.get('price for individuals')), childPriceB2C: r.get('child price for individuals') === '' ? null : Number(r.get('child price for individuals')), cost: num('cost', Number(ex?.cost ?? 0)),
         passportMonths: num('passport months', 6), blankPages: num('blank pages', 2), appointment: yes(r.get('appointment')), minLeadDays: num('min days'),
         active: r.get('active') ? yes(r.get('active')) : true, instructions: r.get('instructions') || (ex?.instructions ?? ''), reqs,

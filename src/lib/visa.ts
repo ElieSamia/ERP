@@ -359,7 +359,7 @@ export type VisaRequest = {
   messages: VMessage[]; price: { lines: VPriceLine[]; total: number } | null; createdAt: string; submittedAt: string;
   /* The visa desk (11.2). Steps, internal notes, booking and invoice are never sent to the portal. */
   assignedId: string; assignedName: string; acceptedAt: string; review: Record<string, { state: 'ok' | 'fix'; note: string; /** The agency sent a new file for it from the messages. */ replaced?: boolean }>;
-  embassy: VEmbassy; outcomes: Record<string, VOutcome>; steps: VStep[]; notes: VMessage[]; bookingId: string; bookingRef: string; invoiceId: string; closedAt: string; purgedAt: string;
+  embassy: VEmbassy; outcomes: Record<string, VOutcome>; steps: VStep[]; notes: VMessage[]; bookingId: string; bookingRef: string; invoiceId: string; /** Through a provider: the purchase order for their fees. */ purchaseId: string; purchaseRef: string; closedAt: string; purgedAt: string;
 };
 export const reviewKey = (travellerId: string, reqKey: string) => `${travellerId || 'request'}|${reqKey}`;
 export const blankTraveller = (): VTraveller => ({ id: uid(), givenName: '', familyName: '', bornOn: '', gender: '', passportNumber: '', passportExpiry: '', answers: {} });

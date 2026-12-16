@@ -164,3 +164,67 @@ export function withoutCosts(t: Table): Table {
   const keep = t.cols.map((c, i) => (/^(cost|margin|markup)/i.test(c.h) ? -1 : i)).filter((i) => i >= 0);
   return { ...t, cols: keep.map((i) => t.cols[i]), rows: t.rows.map((r) => keep.map((i) => r[i])), total: t.total ? keep.map((i) => t.total![i]) : undefined, note: t.note?.replace(/Cost is what[^.]*\./, '') };
 }
+
+/* ---------- visas ---------- */
+type VRow = { month: string; client: string; channel: string; dest: string; product: string; via: string; travellers: number; approved: number; refused: number; cancelled: boolean; price: number; cost: number; days: number | null };
+/**
+ * Visa requests sent in the period (by the date they reached us): travellers, decisions, approval rate, how long
+ * they took, and sales, cost and margin from the booking's visa lines (requests not accepted yet have none).
+ */
+export async function visaTables(from: string, to: string, months: string[]): Promise<Record<string, Table>> {
+  const d = await db();
+  const { viaOf } = await import('./visa');
+  const rs = await d.collection('visaRequests').find({ submittedAt: { $gte: new Date(from + 'T00:00:00Z'), $lte: new Date(to + 'T23:59:59Z') } }).toArray();
+  const bids = rs.map((r) => String(r.bookingId ?? '')).filter((x) => ObjectId.isValid(x));
+  const bs = bids.length ? await d.collection('bookings').find({ _id: { $in: bids.map((x) => new ObjectId(x)) } }, { projection: { lines: 1, status: 1 } }).toArray() : [];
+  const viaName: Record<string, string> = { online: 'Online', embassy: 'At the embassy / VFS', provider: 'Through a provider' };
+  const rows: VRow[] = rs.map((r) => {
+    const b = bs.find((x) => String(x._id) === String(r.bookingId));
+    const ls = b && b.status !== 'cancelled' && r.status !== 'cancelled' ? ((b.lines as { type: string; cost: number; markup: number; markupType?: 'percent' | 'amount' }[]) ?? []).filter((l) => l.type === 'visa') : [];
+    const out = Object.values((r.outcomes ?? {}) as Record<string, { result: string }>);
+    const sub = r.submittedAt instanceof Date ? r.submittedAt : new Date(String(r.submittedAt));
+    const closed = r.status === 'done' && r.closedAt ? new Date(String(r.closedAt instanceof Date ? r.closedAt.toISOString() : r.closedAt)) : null;
+    const via = viaOf({ embassy: r.embassy ?? {}, productType: String(r.productType ?? '') } as never);
+    const prov = via === 'provider' && r.embassy?.providerName ? `: ${r.embassy.providerName}` : '';
+    return {
+      month: sub.toISOString().slice(0, 7), client: String(r.contactName ?? ''), channel: CHANNEL[String(r.contactType ?? 'customer')] ?? 'B2C',
+      dest: String(r.destName ?? ''), product: String(r.productName ?? ''), via: ['process', 'done'].includes(String(r.status)) ? `${viaName[via]}${prov}` : 'Not applied yet',
+      travellers: ((r.travellers as unknown[]) ?? []).length, approved: out.filter((o) => o.result === 'approved').length, refused: out.filter((o) => o.result === 'refused').length,
+      cancelled: r.status === 'cancelled', price: r2(ls.reduce((s, l) => s + sell(l), 0)), cost: r2(ls.reduce((s, l) => s + (Number(l.cost) || 0), 0)),
+      days: closed ? Math.max(0, Math.round((closed.getTime() - sub.getTime()) / 864e5)) : null,
+    };
+  });
+  const sum = (xs: VRow[]) => {
+    const price = r2(xs.reduce((s, x) => s + x.price, 0)), cost = r2(xs.reduce((s, x) => s + x.cost, 0)), ap = xs.reduce((s, x) => s + x.approved, 0), rf = xs.reduce((s, x) => s + x.refused, 0);
+    const ds = xs.map((x) => x.days).filter((x): x is number => x != null);
+    return { n: xs.length, trav: xs.reduce((s, x) => s + x.travellers, 0), ap, rf, rate: ap + rf ? r2((ap / (ap + rf)) * 100) : 0, days: ds.length ? r2(ds.reduce((a, b) => a + b, 0) / ds.length) : 0, cancelled: xs.filter((x) => x.cancelled).length, price, cost, margin: r2(price - cost) };
+  };
+  const by = (key: (x: VRow) => string) => { const m = new Map<string, VRow[]>(); for (const x of rows) m.set(key(x), [...(m.get(key(x)) ?? []), x]); return [...m.entries()].map(([k, xs]) => ({ k, ...sum(xs) })).sort((a, b) => b.n - a.n || b.price - a.price); };
+  const T = sum(rows);
+  const std: Col[] = [{ h: 'Requests', kind: 'num' }, { h: 'Travellers', kind: 'num' }, { h: 'Approved', kind: 'num' }, { h: 'Refused', kind: 'num' }, { h: 'Approval %', kind: 'pct' }, { h: 'Sales', kind: 'money' }, { h: 'Cost', kind: 'money' }, { h: 'Margin', kind: 'money' }];
+  const line = (g: ReturnType<typeof sum>) => [g.n, g.trav, g.ap, g.rf, g.rate, g.price, g.cost, g.margin];
+  const note = 'Requests by the date they reached us. Approval % counts decided travellers only. Sales, cost and margin come from the booking’s visa lines (accepted requests, not cancelled).';
+  return {
+    visaMonthly: {
+      title: 'Visa requests by month', cols: [{ h: 'Month' }, ...std, { h: 'Cancelled', kind: 'num' }],
+      rows: months.map((m) => { const g = sum(rows.filter((x) => x.month === m)); return [monthName(m), ...line(g), g.cancelled]; }), total: ['Total', ...line(T), T.cancelled], note,
+    },
+    visaClients: {
+      title: 'Visa requests by client', cols: [{ h: 'Client' }, { h: 'Channel' }, ...std],
+      rows: by((x) => x.client).map((g) => [g.k, rows.find((x) => x.client === g.k)?.channel ?? '', ...line(g)]), total: ['Total', '', ...line(T)],
+    },
+    visaDestinations: {
+      title: 'Visa requests by destination', cols: [{ h: 'Destination' }, ...std, { h: 'Average days to decision', kind: 'num' }],
+      rows: by((x) => x.dest).map((g) => [g.k, ...line(g), g.days]), total: ['Total', ...line(T), T.days],
+    },
+    visaProducts: {
+      title: 'Visa requests by visa', cols: [{ h: 'Visa' }, { h: 'Destination' }, ...std],
+      rows: by((x) => `${x.product}`).map((g) => [g.k, rows.find((x) => x.product === g.k)?.dest ?? '', ...line(g)]),
+    },
+    visaVia: {
+      title: 'Visa requests by how we applied', cols: [{ h: 'How we applied' }, ...std, { h: 'Average days to decision', kind: 'num' }],
+      rows: by((x) => x.via).map((g) => [g.k, ...line(g), g.days]), total: ['Total', ...line(T), T.days],
+      note: 'Through a provider shows each provider; cost is their fee as on the booking.',
+    },
+  };
+}
