@@ -2,7 +2,7 @@
 import { DateInput } from './DateInput';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from '@/lib/client';
 import {
   BOOKING_STATES, CHANNEL, SERVICE_TYPES, TRIP_TYPES, PO_STATES, PO_BADGE, MARKUP_TYPES, fmtDate, fmtMarkup, label, money, sell, totals, travList, serviceDates, productMarkup, type Pricing, type MarkupType, type Product,
@@ -18,6 +18,8 @@ import { ProviderPanel } from './ProviderPanel';
 import { TravellerDetails } from './TravellerDetails';
 import type { PaxInput } from '@/lib/travellers';
 import { useToast } from './Toast';
+import { ContractPicker, type Picked } from './ContractPicker';
+import { commissionOf, markupFor, type Terms } from '@/lib/contracts';
 
 type Draft = Omit<Booking, 'id' | 'ref' | 'status' | 'docs'>;
 const today = () => new Date().toISOString().slice(0, 10);
@@ -89,17 +91,43 @@ export function BookingForm({ initial, suppliers, pricing, pax, costs = true }: 
   const t = totals(b.lines);
   const supplierOpts: [string, string][] = [['', 'None'], ...suppliers.map((s) => [s.id, s.name] as [string, string])];
 
+  // The client's agreement (tier, own rules): it proposes each new service's markup; the markup stays editable.
+  const [terms, setTerms] = useState<Terms | null>(null);
+  useEffect(() => {
+    if (!b.contactId || b.contactType === 'customer') { setTerms(null); return; }
+    let live = true;
+    fetch(`/api/bookings/terms?contactId=${b.contactId}`).then((r) => (r.ok ? r.json() : null)).then((t) => live && setTerms(t)).catch(() => null);
+    return () => { live = false; };
+  }, [b.contactId, b.contactType]);
+  const dflt = { markup: rate, markupType: rateType };
+  const pub = { markup: pricing.B2C, markupType: (pricing.modes?.B2C ?? 'percent') as MarkupType };
+  const b2b = b.contactType !== 'customer';
+  const mFor = (type: string, productId?: string, productOwn?: { markup: number; markupType: MarkupType } | null, supplierId?: string) => {
+    const m = markupFor(terms, dflt, { type, productId, productOwn, supplierId }, pub);
+    return { markup: m.markup, markupType: m.markupType, commissionPct: b2b && m.commissionPct ? m.commissionPct : undefined };
+  };
+  const [fromContract, setFromContract] = useState(false);
+  function addPicked(p: Picked) {
+    const m = mFor(p.type, undefined, null, p.contract.providerId);
+    set('lines', [...b.lines, {
+      id: newId(), type: p.type, desc: p.desc, date: p.from, dateTo: p.to, supplierId: p.contract.providerId, cost: p.costUSD, ...m,
+      cancelBy: p.cancelBy, payBy: p.payBy,
+      contract: { id: p.contract.id, ref: p.contract.ref, version: p.contract.version, lineId: p.lineId, name: p.contract.name, currency: p.currency, amount: p.total, fxRate: p.fxRate, cost: p.costUSD, breakdown: p.rows.map((x) => `${x.label}: ${money(x.amount, p.currency)}`).join('\n') },
+    }]);
+    setFromContract(false);
+    toast('Added from the contract. Cost, markup, dates and deadlines stay editable; save when ready.');
+  }
   function applyResult(r: Booking) { setBooking(r); setSaved(pick(r)); setB(pick(r)); setTick((x) => x + 1); }
   function setLine(id: string, patch: Partial<BookingLine>) { set('lines', b.lines.map((l) => (l.id === id ? { ...l, ...patch } : l))); }
   function addLine() {
     const svc = b.tripType === 'service';
-    set('lines', [...b.lines, { id: newId(), type: svc ? 'visa' : 'flight', desc: '', date: b.departDate || '', dateTo: '', supplierId: '', cost: 0, markup: rate, markupType: rateType }]);
+    set('lines', [...b.lines, { id: newId(), type: svc ? 'visa' : 'flight', desc: '', date: b.departDate || '', dateTo: '', supplierId: '', cost: 0, ...mFor(svc ? 'visa' : 'flight') }]);
   }
   const [picker, setPicker] = useState(false);
   function addProduct(p: Product) {
     // Without access to costs the catalogue sends the selling price instead: show it now; the server prices it on save.
     const priced = (p as Product & { prices?: Record<string, number> }).prices?.[channel];
-    const m = priced !== undefined ? { markup: priced, markupType: 'amount' as const } : productMarkup(p, channel, pricing);
+    const m = priced !== undefined ? { markup: priced, markupType: 'amount' as const } : mFor(p.type, p.id, p.pricing === 'channel' ? null : productMarkup(p, channel, pricing), p.supplierId);
     set('lines', [...b.lines, {
       id: newId(), type: p.type, desc: p.desc || p.name, date: b.departDate || '', dateTo: '', supplierId: p.supplierId, cost: p.cost, ...m,
       productId: p.id, ...(p.vat === 'default' ? {} : { vat: Number(p.vat) }), ...(p.pricing === 'channel' ? {} : { fixedMarkup: true }),
@@ -107,11 +135,18 @@ export function BookingForm({ initial, suppliers, pricing, pax, costs = true }: 
     setPicker(false);
     toast(`${p.name} added. Check the dates, then save.`);
   }
-  function changeCustomer(id: string, name: string, type: string) {
+  async function changeCustomer(id: string, name: string, type: string) {
     const ch = CHANNEL[type] ?? 'B2C';
-    const newRate = pricing[ch];
-    const newType: MarkupType = pricing.modes?.[ch] ?? 'percent';
-    setB({ ...b, contactId: id, contactName: name, contactType: type as Draft['contactType'], lines: status === 'draft' ? b.lines.map((l) => (l.fixedMarkup ? l : { ...l, markup: newRate, markupType: newType })) : b.lines });
+    const d0 = { markup: pricing[ch], markupType: (pricing.modes?.[ch] ?? 'percent') as MarkupType };
+    // The new client's agreement, then each draft service repriced from it (a product's own pricing kept).
+    const t: Terms | null = type === 'customer' || !id ? null : await fetch(`/api/bookings/terms?contactId=${id}`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    setTerms(t);
+    setB((cur) => ({ ...cur, contactId: id, contactName: name, contactType: type as Draft['contactType'], lines: status === 'draft' ? cur.lines.map((l) => {
+      const rule = l.productId ? t?.rules.find((r) => r.productId === l.productId) : undefined;
+      if (l.fixedMarkup && !rule) return l;
+      const m = markupFor(t, d0, { type: l.type, productId: l.productId, supplierId: l.supplierId }, pub);
+      return { ...l, markup: m.markup, markupType: m.markupType, commissionPct: type !== 'customer' && m.commissionPct ? m.commissionPct : undefined };
+    }) : cur.lines }));
   }
 
   const dateErrors = {
@@ -222,11 +257,19 @@ export function BookingForm({ initial, suppliers, pricing, pax, costs = true }: 
                   <tbody>
                     {b.lines.map((l) => linesEditable ? (
                       <tr key={l.id}>
-                        <td><select aria-label="Service type" value={l.type} onChange={(e) => setLine(l.id, { type: e.target.value as BookingLine['type'] })}>{SERVICE_TYPES.map(([k, lb]) => <option key={k} value={k}>{lb}</option>)}</select></td>
-                        <td><input className="w-desc" aria-label="Description" value={l.desc} onChange={(e) => setLine(l.id, { desc: e.target.value })} /></td>
+                        <td><select aria-label="Service type" value={l.type} onChange={(e) => { const nt = e.target.value as BookingLine['type']; const was = mFor(l.type, l.productId, null, l.supplierId); const follow = !l.fixedMarkup && was.markup === l.markup && was.markupType === (l.markupType ?? 'percent'); setLine(l.id, { type: nt, ...(follow ? mFor(nt, l.productId, null, l.supplierId) : {}) }); }}>{SERVICE_TYPES.map(([k, lb]) => <option key={k} value={k}>{lb}</option>)}</select></td>
+                        <td><input className="w-desc" aria-label="Description" value={l.desc} onChange={(e) => setLine(l.id, { desc: e.target.value })} />
+                          {(l.contract || l.cancelBy || l.payBy || (b2b && (l.commissionPct || terms?.rules.some((r) => r.model === 'commission')))) && <div className="lnmeta">
+                            {l.contract && <span title={l.contract.breakdown}><Link className="link" href={`/contracts/${l.contract.id}`}>{l.contract.ref}</Link>{costs && <> · contract net {money(l.contract.amount, l.contract.currency)}{l.contract.currency !== 'USD' ? ` = ${money(l.contract.cost)}` : ''}</>}
+                              {costs && Math.abs(l.contract.cost - l.cost) > 0.004 && <span className="badge b-amber" style={{ marginLeft: 4 }}>cost changed: {money(l.cost)}</span>}</span>}
+                            {b2b && <label>Agency commission <input className="w-pct" type="number" min={0} max={100} step="0.5" aria-label="Agency commission %" value={l.commissionPct ?? ''} placeholder="0" onChange={(e) => setLine(l.id, { commissionPct: e.target.value === '' ? undefined : Number(e.target.value) })} />%{l.commissionPct ? ` = ${money(commissionOf(sell(l), l.commissionPct))}` : ''}</label>}
+                            <label>Free cancellation until <DateInput aria-label="Free cancellation until" value={l.cancelBy ?? ''} onChange={(v) => setLine(l.id, { cancelBy: v })} /></label>
+                            {costs && <label>Pay supplier by <DateInput aria-label="Pay supplier by" value={l.payBy ?? ''} onChange={(v) => setLine(l.id, { payBy: v })} /></label>}
+                          </div>}
+                        </td>
                         <td><DateInput aria-label="Service date" value={l.date} onChange={(v) => setLine(l.id, { date: v, dateTo: l.dateTo && v && l.dateTo < v ? '' : l.dateTo })} /></td>
                         <td><DateInput aria-label="Service end date" value={l.dateTo} min={l.date || undefined} aria-invalid={dateErrors.lines.has(l.id) || undefined} className={dateErrors.lines.has(l.id) ? 'bad' : ''} onChange={(v) => setLine(l.id, { dateTo: v })} /></td>
-                        <td><select aria-label="Supplier" value={l.supplierId} onChange={(e) => setLine(l.id, { supplierId: e.target.value })}>{supplierOpts.map(([k, lb]) => <option key={k} value={k}>{lb}</option>)}</select></td>
+                        <td><select aria-label="Supplier" value={l.supplierId} onChange={(e) => { const ns = e.target.value; const was = mFor(l.type, l.productId, null, l.supplierId); const follow = !l.fixedMarkup && was.markup === l.markup && was.markupType === (l.markupType ?? 'percent') && (was.commissionPct ?? 0) === (l.commissionPct ?? 0); setLine(l.id, { supplierId: ns, ...(follow ? mFor(l.type, l.productId, null, ns) : {}) }); }}>{supplierOpts.map(([k, lb]) => <option key={k} value={k}>{lb}</option>)}</select></td>
                         {costs && <><td className="num"><input className="w-num" type="number" min={0} step="0.01" aria-label="Cost" value={l.cost} disabled={l.api?.status === 'held' || l.api?.status === 'confirmed'} title={l.api?.status === 'held' || l.api?.status === 'confirmed' ? `Set by ${l.api.provider}` : undefined} onChange={(e) => setLine(l.id, { cost: parseFloat(e.target.value) || 0 })} /></td>
                         <td className="num"><span className="mk">
                           <input className="w-pct" type="number" min={0} step={l.markupType === 'amount' ? '0.01' : '0.5'} aria-label={l.markupType === 'amount' ? 'Markup amount in USD' : 'Markup percent'} value={l.markup} onChange={(e) => setLine(l.id, { markup: parseFloat(e.target.value) || 0 })} />
@@ -237,7 +280,7 @@ export function BookingForm({ initial, suppliers, pricing, pax, costs = true }: 
                       </tr>
                     ) : (
                       <tr key={l.id}>
-                        <td>{label(SERVICE_TYPES, l.type)}</td><td>{l.desc}</td><td>{l.date ? fmtDate(l.date) : ''}</td><td>{l.dateTo ? fmtDate(l.dateTo) : ''}</td>
+                        <td>{label(SERVICE_TYPES, l.type)}</td><td>{l.desc}{(l.contract || l.cancelBy || l.payBy) && <div className="lnmeta">{l.contract && <Link className="link" href={`/contracts/${l.contract.id}`}>{l.contract.ref}</Link>}{l.cancelBy && <span>Free cancellation until {fmtDate(l.cancelBy)}</span>}{costs && l.payBy && <span>Pay supplier by {fmtDate(l.payBy)}</span>}</div>}</td><td>{l.date ? fmtDate(l.date) : ''}</td><td>{l.dateTo ? fmtDate(l.dateTo) : ''}</td>
                         <td>{suppliers.find((s) => s.id === l.supplierId)?.name ?? ''}</td>{costs && <><td className="num">{money(l.cost)}</td><td className="num">{fmtMarkup(l.markup, l.markupType)}</td></>}<td className="num">{money(sell(l))}</td>
                       </tr>
                     ))}
@@ -245,13 +288,15 @@ export function BookingForm({ initial, suppliers, pricing, pax, costs = true }: 
                 </table>
               </div>
             ) : <div className="empty">No services yet. Add a flight, hotel or other service to price this trip.</div>}
+            {fromContract && <ContractPicker from={b.departDate} to={b.returnDate} onPick={addPicked} onClose={() => setFromContract(false)} />}
             {picker && <CataloguePicker channel={channel} pricing={pricing} onPick={addProduct} onClose={() => setPicker(false)} />}
-            {linesEditable && <div className="addrow"><button className="btn" onClick={addLine}>Add service</button><button className="btn" onClick={() => setPicker(true)}>Add from catalogue</button>
-              <span className="muted" style={{ alignSelf: 'center', fontSize: 13.5 }}>{costs ? <>New services get the {channel} markup of {fmtMarkup(rate, rateType)}. Choose % or USD on each service.</> : 'New services are priced by someone with access to costs.'}</span></div>}
+            {linesEditable && <div className="addrow"><button className="btn" onClick={addLine}>Add service</button><button className="btn" onClick={() => setPicker(true)}>Add from catalogue</button>{costs && <button className="btn" onClick={() => setFromContract(true)}>Add from contract</button>}
+              <span className="muted" style={{ alignSelf: 'center', fontSize: 13.5 }}>{costs ? <>{terms?.tierName || terms?.rules.length ? <>New services get this client’s agreement{terms.tierName ? ` (${terms.tierName} tier)` : ''}, then the {channel} default of {fmtMarkup(rate, rateType)}.</> : <>New services get the {channel} markup of {fmtMarkup(rate, rateType)}.</>} Every markup stays editable.</> : 'New services are priced by someone with access to costs.'}</span></div>}
             <div className="totals">
               {costs && <><div><span>Supplier cost</span><b>{money(t.cost)}</b></div>
               <div><span>Margin</span><b>{money(t.margin)}</b></div></>}
               <div className="grand"><span>Total price</span><b>{money(t.total)}</b></div>
+              {b2b && b.lines.some((l) => l.commissionPct) && <div><span>Agency commission (paid back once the invoice is paid)</span><b>{money(b.lines.reduce((s, l) => s + commissionOf(sell(l), l.commissionPct), 0))}</b></div>}
             </div>
           </section>
 

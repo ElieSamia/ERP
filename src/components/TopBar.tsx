@@ -16,6 +16,7 @@ export const MODULES = [
   { href: '/accounting', name: 'Accounting' },
   { href: '/b2b', name: 'B2B portal' },
   { href: '/products', name: 'Products' },
+  { href: '/contracts', name: 'Contracts' },
   { href: '/reports', name: 'Reports' },
   { href: '/marketing', name: 'Marketing' },
   { href: '/whatsapp', name: 'WhatsApp' },
@@ -27,7 +28,7 @@ export const MODULES = [
 
 /** The apps grouped, so the bar stays short: a group opens a small list of its apps. */
 export const GROUPS: { name: string; items: string[] }[] = [
-  { name: 'Sales', items: ['/crm', '/bookings', '/rates', '/calendar', '/products'] },
+  { name: 'Sales', items: ['/crm', '/bookings', '/rates', '/calendar', '/products', '/contracts'] },
   { name: 'Finance', items: ['/invoicing', '/purchasing', '/expenses', '/accounting'] },
   { name: 'Customers', items: ['/contacts', '/b2b', '/marketing', '/whatsapp'] },
   { name: 'Visas', items: ['/visas', '/visas/setup'] },
@@ -56,7 +57,7 @@ function Group({ g, cur }: { g: (typeof GROUPS)[number]; cur?: string }) {
 }
 
 /** Which app each menu entry belongs to, for hiding what a role can't open. */
-const AREA_OF: Record<string, string> = { '/crm': 'crm', '/bookings': 'bookings', '/rates': 'rates', '/calendar': 'calendar', '/products': 'products', '/contacts': 'contacts', '/invoicing': 'invoicing', '/purchasing': 'purchasing', '/expenses': 'expenses', '/accounting': 'accounting', '/reports': 'reports', '/marketing': 'marketing', '/whatsapp': 'whatsapp', '/b2b': 'portal', '/visas/setup': 'visasetup', '/visas': 'visas' };
+const AREA_OF: Record<string, string> = { '/crm': 'crm', '/bookings': 'bookings', '/rates': 'rates', '/calendar': 'calendar', '/products': 'products', '/contacts': 'contacts', '/invoicing': 'invoicing', '/purchasing': 'purchasing', '/expenses': 'expenses', '/accounting': 'accounting', '/reports': 'reports', '/marketing': 'marketing', '/whatsapp': 'whatsapp', '/b2b': 'portal', '/visas/setup': 'visasetup', '/visas': 'visas', '/contracts': 'contracts' };
 
 export function TopBar({ company, userName, logo = false, allowed }: { company: string; userName: string; logo?: boolean; allowed?: string[] }) {
   const path = usePathname();
