@@ -72,6 +72,17 @@ export const bookingLineSchema = z.object({
   productId: z.string().max(40).optional(),
   fixedMarkup: z.boolean().optional(),
   api: z.any().optional(),
+  /** Free-cancellation deadline and supplier payment date: filled from a contract, editable on the line. */
+  /** The agency's commission on this line, % of its selling price (paid back once the invoice is paid). */
+  commissionPct: z.coerce.number().min(0).max(100).optional(),
+  cancelBy: z.union([z.literal(''), z.string().regex(/^\d{4}-\d{2}-\d{2}$/)]).optional(),
+  payBy: z.union([z.literal(''), z.string().regex(/^\d{4}-\d{2}-\d{2}$/)]).optional(),
+  /** The contract that priced the line, and what it gave (the line itself stays editable). */
+  contract: z.object({
+    id: z.string().max(40), ref: z.string().max(20), version: z.coerce.number().default(1), lineId: z.string().max(40), name: z.string().max(300).default(''),
+    currency: z.string().max(3).default('USD'), amount: z.coerce.number().default(0), fxRate: z.coerce.number().default(1), cost: z.coerce.number().min(0),
+    breakdown: z.string().max(2000).default(''),
+  }).optional(),
   vat: z.coerce.number().refine((v) => v === 0 || v === 11, 'VAT is 0% or 11%.').optional(),
 }).refine((l) => l.markupType === 'amount' || l.markup <= 1000, { message: 'A percentage markup can’t be above 1000%.' });
 

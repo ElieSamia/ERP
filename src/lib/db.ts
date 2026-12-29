@@ -60,6 +60,9 @@ async function ensureIndexes(d: Db) {
     d.collection('requests').createIndex({ contactId: 1, createdAt: -1 }),
     d.collection('requests').createIndex({ status: 1, createdAt: -1 }),
     d.collection('moves').createIndex({ 'lines.account': 1, date: 1 }),
+    d.collection('agreements').createIndex({ contactId: 1 }, { unique: true }),
+    d.collection('contracts').createIndex({ status: 1, providerId: 1 }),
+    d.collection('bookings').createIndex({ 'lines.contract.id': 1 }, { sparse: true }),
   ]);
 }
 

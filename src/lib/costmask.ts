@@ -9,7 +9,8 @@ import type { Booking, BookingLine } from './types';
 export function maskLines(lines: BookingLine[]): BookingLine[] {
   return lines.map((l) => {
     const api = l.api ? { ...l.api, amount: undefined, currency: undefined, fee: undefined } : undefined;
-    return { ...l, cost: 0, markup: r2(sell(l)), markupType: 'amount', fixedMarkup: true, api };
+    const contract = l.contract ? { ...l.contract, amount: 0, cost: 0, fxRate: 0, breakdown: '' } : undefined;
+    return { ...l, cost: 0, markup: r2(sell(l)), markupType: 'amount', fixedMarkup: true, api, contract, payBy: undefined };
   });
 }
 export function maskBooking<T extends Booking>(b: T): T {
@@ -23,7 +24,7 @@ export function keepCosts(incoming: BookingLine[], before: BookingLine[]): Booki
   const old = new Map(before.map((l) => [l.id, l]));
   return incoming.map((l) => {
     const o = old.get(l.id);
-    return o ? { ...l, cost: o.cost, markup: o.markup, markupType: o.markupType, fixedMarkup: o.fixedMarkup } : { ...l, cost: 0, markup: 0, markupType: 'percent' as const, fixedMarkup: false };
+    return o ? { ...l, cost: o.cost, markup: o.markup, markupType: o.markupType, fixedMarkup: o.fixedMarkup, contract: o.contract, payBy: o.payBy, commissionPct: o.commissionPct } : { ...l, cost: 0, markup: 0, markupType: 'percent' as const, fixedMarkup: false, contract: undefined, payBy: undefined };
   });
 }
 
@@ -44,11 +45,14 @@ export async function priceFromCatalogue(lines: BookingLine[], before: BookingLi
   const c = ObjectId.isValid(contactId) ? await d.collection('contacts').findOne({ _id: new ObjectId(contactId) }, { projection: { type: 1 } }) : null;
   const ch = CHANNEL[String(c?.type ?? 'customer')] ?? 'B2C';
   const pricing = await getPricing();
+  const { markupFor } = await import('./contracts');
+  const terms = c && c.type !== 'customer' ? await (await import('./contractsdb')).termsFor(contactId) : null;
   const prods = new Map((await d.collection('products').find({ _id: { $in: fresh.map((l) => new ObjectId(l.productId!)) } }).toArray()).map((p) => [String(p._id), p]));
   return lines.map((l) => {
     const p = !old.has(l.id) && l.productId ? prods.get(l.productId) : undefined;
     if (!p) return l;
-    const m = productMarkup({ pricing: p.pricing, markup: Number(p.markup) || 0 }, ch, pricing);
-    return { ...l, cost: Number(p.cost) || 0, markup: m.markup, markupType: m.markupType, fixedMarkup: p.pricing !== 'channel' };
+    const own = p.pricing === 'channel' ? null : productMarkup({ pricing: p.pricing, markup: Number(p.markup) || 0 }, ch, pricing);
+    const m = markupFor(terms, { markup: pricing[ch], markupType: pricing.modes?.[ch] ?? 'percent' }, { type: l.type, productId: l.productId, supplierId: String(p.supplierId ?? ''), productOwn: own }, { markup: pricing.B2C, markupType: pricing.modes?.B2C ?? 'percent' });
+    return { ...l, cost: Number(p.cost) || 0, markup: m.markup, markupType: m.markupType, fixedMarkup: p.pricing !== 'channel', ...(m.commissionPct ? { commissionPct: m.commissionPct } : {}) };
   });
 }

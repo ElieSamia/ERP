@@ -40,6 +40,13 @@ export async function calendarEvents(from: string, to: string): Promise<CalEvent
       if (a.timeLimit && a.status !== 'confirmed' && inRange(a.timeLimit)) ev.push({ id: `tl-${b._id}-${l.id}`, date: a.timeLimit, kind: 'deadline', title: `${a.status === 'held' ? 'Ticket by' : 'Reserve by'}: ${name}`, sub: `${b.ref}, ${a.provider}`, href, late: a.timeLimit < today });
       if (a.deadline && inRange(a.deadline)) ev.push({ id: `cd-${b._id}-${l.id}`, date: a.deadline, kind: 'deadline', title: `Last free cancellation: ${name}`, sub: `${b.ref}, ${a.provider}`, href });
     }
+    // Deadlines on the line (from a contract, editable): last free cancellation, and paying the supplier.
+    for (const l of (b.lines as { id: string; desc: string; cancelBy?: string; payBy?: string; poId?: string; contract?: { ref: string } }[]) || []) {
+      const name = (l.desc || '').split('\n')[0].slice(0, 60);
+      const src = l.contract ? `, contract ${l.contract.ref}` : '';
+      if (l.cancelBy && inRange(l.cancelBy) && b.status !== 'cancelled') ev.push({ id: `lc-${b._id}-${l.id}`, date: l.cancelBy, kind: 'deadline', title: `Last free cancellation: ${name}`, sub: `${b.ref}${src}`, href, late: l.cancelBy < today });
+      if (l.payBy && inRange(l.payBy) && b.status !== 'cancelled' && b.status !== 'draft') ev.push({ id: `lp-${b._id}-${l.id}`, date: l.payBy, kind: 'bill', title: `Pay supplier: ${name}`, sub: `${b.ref}${src}`, href, late: l.payBy < today });
+    }
     for (const l of (b.lines as { id: string; type: string; desc: string; date: string; dateTo: string }[]) || []) {
       // Flights are already shown as departures and returns; other services show on their own dates.
       if (l.type === 'flight' && b.tripType !== 'service') continue;

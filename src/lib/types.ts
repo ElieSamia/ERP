@@ -74,6 +74,12 @@ export type BookingLine = { id: string; type: ServiceType; desc: string; date: s
   productId?: string; vat?: number;
   /** The product sets its own markup, so changing the customer's channel doesn't reset it. */
   fixedMarkup?: boolean;
+  /** Free-cancellation deadline and supplier payment date (from a contract, editable). */
+  cancelBy?: string; payBy?: string;
+  /** The agency's commission on this line, % of its selling price, earned when the invoice is paid. */
+  commissionPct?: number;
+  /** The contract that priced the line: its net in USD (cost) and in its currency; the line's own cost may differ. */
+  contract?: { id: string; ref: string; version: number; lineId: string; name: string; currency: string; amount: number; fxRate: number; cost: number; breakdown: string };
   /** Set when the service came from the Rates desk: its provider and reservation. Kept by the server, never edited in the form. */
   api?: { provider: string; status: 'quoted' | 'held' | 'confirmed' | 'cancelled'; providerRef?: string; reference?: string; timeLimit?: string; deadline?: string; note?: string; fee?: number; currency?: string; amount?: number } };
 export type BookingDoc = {
