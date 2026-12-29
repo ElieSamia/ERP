@@ -21,7 +21,8 @@ export async function POST(req: Request) {
     const data = bookingSchema.parse(await req.json());
     // Without access to costs, new services arrive unpriced, for someone with access to price them.
     const meAccess = await (await import('@/lib/roles')).accessFor((await (await import('@/lib/auth')).getSession())!.sub, (await (await import('@/lib/auth')).getSession())!.role);
-    if (!meAccess.costs) data.lines = await (await import('@/lib/costmask')).priceFromCatalogue(data.lines.map((l) => ({ ...l, cost: 0, markup: 0, markupType: 'percent' as const, fixedMarkup: false })), [], data.contactId) as typeof data.lines;
+    if (!meAccess.costs) data.lines = await (await import('@/lib/costmask')).priceFromCatalogue(data.lines.map((l) => ({ ...l, cost: 0, markup: 0, markupType: 'percent' as const, fixedMarkup: false, contract: undefined, payBy: undefined })), [], data.contactId) as typeof data.lines;
+    await (await import('@/lib/commissions')).stripB2C(data);
     for (const l of data.lines as { api?: unknown }[]) delete l.api; // provider links are only created by the Rates desk
     await checkReferences(data.contactId, data.lines.map((l) => l.supplierId));
     const ref = await nextBookingRef();

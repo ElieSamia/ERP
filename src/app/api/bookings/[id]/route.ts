@@ -35,6 +35,7 @@ export async function PATCH(req: Request, { params }: Ctx) {
       data.lines = await priceFromCatalogue(keepCosts(data.lines as BookingLine[], (before.lines as BookingLine[]) || []), (before.lines as BookingLine[]) || [], data.contactId) as typeof data.lines;
       data.notes = String(before.notes ?? '');
     }
+    await (await import('@/lib/commissions')).stripB2C(data);
     // Provider links are the server's own record: never taken from the form, kept as they were.
     type Api = { status?: string; provider?: string };
     const prevLines = (before.lines as { id: string; cost: number; api?: Api }[]) || [];
