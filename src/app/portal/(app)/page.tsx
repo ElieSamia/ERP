@@ -44,6 +44,19 @@ export default async function PortalHome() {
           {att.length ? <ul className="agenda">{att.map((a) => <li key={a.href + a.t}><Link className="ag" href={a.href}><i className="dot k-due" aria-hidden="true" /><span className="ag-time" /><span><b>{a.t}</b><span className="muted ag-sub">{a.s}</span></span></Link></li>)}</ul>
             : <p className="muted" style={{ margin: 0 }}>Nothing right now.</p>}
         </section>
+        {(p.invoices === 'yes' || p.statement === 'yes') && await (async () => {
+          const t = await (await import('@/lib/contractsdb')).portalTerms(ctx.contactId);
+          const cm = await (await import('@/lib/commissions')).portalCommissions(ctx.contactId);
+          if (!t.hasAgreement && !t.creditLimit && !cm.pending && !cm.earned && !cm.paid) return null;
+          return <section className="sheet"><h2>Your terms with us</h2><ul className="plain">
+            {t.tier && <li>Price level: <b>{t.tier}</b></li>}
+            {t.paymentDays != null && <li>Payment: <b>{t.paymentDays} days</b> after the invoice</li>}
+            {t.depositPct != null && t.depositPct > 0 && <li>Deposit at confirmation: <b>{t.depositPct}%</b></li>}
+            {t.creditLimit > 0 && <li>Credit limit: <b>{money(t.creditLimit)}</b></li>}
+            {t.validTo && <li>Agreement valid until {fmtDate(t.validTo)}</li>}
+            {(cm.pending > 0 || cm.earned > 0 || cm.paid > 0) && <li>Your commissions: <b>{money(cm.earned)}</b> earned and due to you{cm.pending > 0 ? <>, {money(cm.pending)} once your invoices are paid</> : null}{cm.paid > 0 ? <>; {money(cm.paid)} paid so far</> : null}. Paid monthly.</li>}
+          </ul></section>;
+        })()}
         {p.bookings !== 'none' && <section className="sheet"><h2>Upcoming trips</h2>
           {upcoming.length ? <ul className="agenda">{upcoming.slice(0, 6).map((b) => <li key={b.id}><Link className="ag" href={`/portal/bookings/${b.id}`}><i className="dot k-flight" aria-hidden="true" /><span className="ag-time" /><span><b>{b.destinationName || b.ref}, {travelDates(b)}</b><span className="muted ag-sub">{b.ref}</span></span></Link></li>)}</ul>
             : <p className="muted" style={{ margin: 0 }}>No upcoming trips.</p>}

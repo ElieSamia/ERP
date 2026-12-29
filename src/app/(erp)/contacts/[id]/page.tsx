@@ -10,6 +10,8 @@ import { getApproval, VR, toVR } from '@/lib/visareq';
 import { VisaRequestList } from '@/components/VisaRequestList';
 import Link from 'next/link';
 import { accessFor, can } from '@/lib/roles';
+import { AgreementPanel } from '@/components/ContractTools';
+import { getAgreement, listTiers } from '@/lib/contractsdb';
 
 export default async function ContactPage({ params }: { params: Promise<{ id: string }> }) {
   const c = await getContact((await params).id);
@@ -23,6 +25,10 @@ export default async function ContactPage({ params }: { params: Promise<{ id: st
   return (
     <>
       <ContactForm key={c.id} initial={c} portalUsers={portalUsers} />
+      {(c.type === 'agency' || c.type === 'corporate') && me && can(await accessFor(me.sub, me.role), 'contracts', 'view') && <div style={{ marginTop: 16 }}><AgreementPanel contactId={c.id} initial={await getAgreement(c.id)} tiers={await listTiers()}
+        products={(await d.collection('products').find({ active: { $ne: false } }, { projection: { name: 1 } }).sort({ name: 1 }).limit(1000).toArray()).map((x) => ({ id: String(x._id), name: String(x.name) }))}
+        suppliers={(await (await import('@/lib/bookings')).listSuppliers())}
+        readOnly={!can(await accessFor(me.sub, me.role), 'contracts', 'edit')} /></div>}
       {(c.type === 'agency' || c.type === 'corporate') && c.portalAccess === 'yes' && me && <VisaApprovalSetting endpoint={`/api/visas/approval/${c.id}`} initial={await getApproval(c.id)} who="staff" canEdit={can(await accessFor(me.sub, me.role), 'visas', 'edit')} />}
       {c.type !== 'supplier' && me && can(await accessFor(me.sub, me.role), 'visas', 'view') && await (async () => {
         const rows = (await d.collection(VR).find({ contactId: c.id }).sort({ createdAt: -1 }).limit(10).toArray()).map(toVR);
